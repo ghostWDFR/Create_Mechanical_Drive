@@ -1,5 +1,8 @@
 package dev.createmechanicaldrive.content.mechanical_jack;
 
+import dev.createmechanicaldrive.content.schematic.BlockStateTransforms;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
 import net.minecraft.core.BlockPos;
@@ -272,5 +275,16 @@ public class MechanicalJackHeadBlock extends Block implements BlockSubLevelAssem
                 state,
                 player
         );
+    }
+
+    /** Turns every orientation property (schematics, contraptions, sub-levels). */
+    @Override
+    public BlockState rotate(BlockState state, Rotation rotation) {
+        return BlockStateTransforms.rotate(state, rotation);
+    }
+
+    @Override
+    public BlockState mirror(BlockState state, Mirror mirror) {
+        return BlockStateTransforms.mirror(state, mirror);
     }
 }

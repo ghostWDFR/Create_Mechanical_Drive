@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "mechanical_drive:rigid_link_joint",
+    "mechanical_drive:cardan_joint",
+    "mechanical_drive:suspension_strut_joint",
+    "mechanical_drive:chain_gear"
+  ]
+}

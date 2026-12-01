@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "III",
+    "IBI",
+    "III"
+  ],
+  "key": {
+    "I": {
+      "item": "create:iron_sheet"
+    },
+    "B": {
+      "item": "mechanical_drive:bearing_balls"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:bearing_element",
+    "count": 1
+  }
+}

@@ -1,9 +1,12 @@
 package dev.createmechanicaldrive.content.cardan_shaft;
 
+import com.simibubi.create.api.contraption.transformable.TransformableBlockEntity;
+import com.simibubi.create.content.contraptions.StructureTransform;
 import com.simibubi.create.content.kinetics.base.IRotate;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import dev.createmechanicaldrive.compat.SableSubLevelHelper;
+import dev.createmechanicaldrive.content.schematic.PrintedLinks;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
 import dev.ryanhcode.sable.api.physics.force.ForceTotal;
@@ -33,7 +36,8 @@ import java.util.UUID;
 
 public class CardanJointBlockEntity
         extends KineticBlockEntity
-        implements BlockEntitySubLevelActor {
+        implements BlockEntitySubLevelActor,
+        TransformableBlockEntity {
     public static final int MIN_LENGTH = 1;
     public static final int MAX_LENGTH = 5;
     private static final double PHYSICS_SOFT_DISTANCE = 4.0D;
@@ -67,11 +71,35 @@ public class CardanJointBlockEntity
             "Pending";
     private static final String TAG_COMPACT_GEOMETRY =
             "CompactGeometry";
+    private static final String TAG_LINKED_OFFSET =
+            "LinkedOffset";
+    private static final String TAG_LINKED_SAME_FRAME =
+            "LinkedSameFrame";
+    private static final String TAG_PRINT_PENDING =
+            "PrintPending";
+    private static final String TAG_PRINT_PARTNER_OFFSET =
+            "PrintPartnerOffset";
     private BlockPos linkedPos;
     private UUID linkedSubLevelId;
     private boolean controller;
     private boolean pending;
     private boolean compactGeometry;
+    private boolean linkedSameFrame;
+    /**
+     * Absolute partner position from the last loaded NBT. Sable assembly
+     * copies the NBT to the new position, so the reciprocal endpoint must be
+     * resolved from the old absolute position, not from the relative offset.
+     */
+    @Nullable
+    private BlockPos loadedAbsoluteLinkedPos;
+    /**
+     * Printed by a Schematicannon: waiting for the partner joint to be printed
+     * at {@link #printPartnerPos}. Inert until then (no link, no checks).
+     */
+    private boolean printPending;
+    @Nullable
+    private BlockPos printPartnerPos;
+    private int printPartnerCheckTicks;
     private boolean destroyingLink;
     private boolean ponderRenderOffsetEnabled;
     private Vec3 previousPonderRenderOffset = Vec3.ZERO;
@@ -122,18 +150,83 @@ public class CardanJointBlockEntity
                 tag,
                 registries
         );
-        writeCardan(
-                tag
+
+        // Schematic printing: never export absolute positions or sub-level
+        // ids. A printable link is printed "awaiting its partner".
+        BlockPos partnerPos =
+                printPending
+                        ? printPartnerPos
+                        : isPrintableLink()
+                        ? linkedPos
+                        : null;
+
+        if (partnerPos == null) {
+            tag.putBoolean(
+                    TAG_CONTROLLER,
+                    false
+            );
+            tag.putBoolean(
+                    TAG_PENDING,
+                    false
+            );
+            tag.putBoolean(
+                    TAG_COMPACT_GEOMETRY,
+                    false
+            );
+            return;
+        }
+
+        tag.putBoolean(
+                TAG_PRINT_PENDING,
+                true
+        );
+        tag.putLong(
+                TAG_PRINT_PARTNER_OFFSET,
+                PrintedLinks.toOffset(
+                        worldPosition,
+                        partnerPos
+                )
+        );
+        tag.putBoolean(
+                TAG_CONTROLLER,
+                controller
+        );
+        tag.putBoolean(
+                TAG_PENDING,
+                false
+        );
+        tag.putBoolean(
+                TAG_COMPACT_GEOMETRY,
+                compactGeometry
         );
     }
 
     private void writeCardan(
             CompoundTag tag
     ) {
+        if (PrintedLinks.isLiveInWorld(this)) {
+            linkedSameFrame =
+                    linkedPos != null
+                            && PrintedLinks.sameFrame(
+                            SableSubLevelHelper.getSubLevelId(
+                                    level,
+                                    worldPosition
+                            ),
+                            linkedSubLevelId
+                    );
+        }
+
         if (linkedPos != null) {
             tag.putLong(
                     TAG_LINKED_POS,
                     linkedPos.asLong()
+            );
+            tag.putLong(
+                    TAG_LINKED_OFFSET,
+                    PrintedLinks.toOffset(
+                            worldPosition,
+                            linkedPos
+                    )
             );
         }
 
@@ -144,6 +237,10 @@ public class CardanJointBlockEntity
             );
         }
 
+        tag.putBoolean(
+                TAG_LINKED_SAME_FRAME,
+                linkedSameFrame
+        );
         tag.putBoolean(
                 TAG_CONTROLLER,
                 controller
@@ -156,6 +253,69 @@ public class CardanJointBlockEntity
                 TAG_COMPACT_GEOMETRY,
                 compactGeometry
         );
+
+        if (printPending
+                && printPartnerPos != null) {
+            tag.putBoolean(
+                    TAG_PRINT_PENDING,
+                    true
+            );
+            tag.putLong(
+                    TAG_PRINT_PARTNER_OFFSET,
+                    PrintedLinks.toOffset(
+                            worldPosition,
+                            printPartnerPos
+                    )
+            );
+        }
+    }
+
+    /**
+     * A real, finished link whose two ends share one frame (the world or the
+     * same sub-level): a Schematicannon can print it.
+     */
+    private boolean isPrintableLink() {
+        return linkedPos != null
+                && !pending
+                && linkedSameFrame;
+    }
+
+    /**
+     * True when printing this joint charges the cardan shaft item: the
+     * controller end of a printable (or already print-pending) link.
+     */
+    public boolean isPrintCostController() {
+        return controller
+                && (printPending
+                || isPrintableLink());
+    }
+
+    public boolean isPrintPending() {
+        return printPending;
+    }
+
+    @Override
+    public void transform(
+            BlockEntity blockEntity,
+            StructureTransform transform
+    ) {
+        if (linkedPos != null) {
+            linkedPos =
+                    PrintedLinks.transformPartner(
+                            transform,
+                            worldPosition,
+                            linkedPos
+                    );
+        }
+
+        if (printPartnerPos != null) {
+            printPartnerPos =
+                    PrintedLinks.transformPartner(
+                            transform,
+                            worldPosition,
+                            printPartnerPos
+                    );
+        }
     }
 
     @Override
@@ -170,24 +330,59 @@ public class CardanJointBlockEntity
                 clientPacket
         );
 
-        linkedPos =
+        controller =
+                tag.getBoolean(TAG_CONTROLLER);
+        compactGeometry =
+                tag.getBoolean(TAG_COMPACT_GEOMETRY);
+        linkedSameFrame =
+                tag.getBoolean(TAG_LINKED_SAME_FRAME);
+
+        printPending =
+                tag.getBoolean(TAG_PRINT_PENDING)
+                        && tag.contains(TAG_PRINT_PARTNER_OFFSET);
+
+        if (printPending) {
+            printPartnerPos =
+                    PrintedLinks.fromOffset(
+                            worldPosition,
+                            tag.getLong(TAG_PRINT_PARTNER_OFFSET)
+                    );
+            linkedPos =
+                    null;
+            linkedSubLevelId =
+                    null;
+            loadedAbsoluteLinkedPos =
+                    null;
+            pending =
+                    false;
+            return;
+        }
+
+        printPartnerPos =
+                null;
+
+        loadedAbsoluteLinkedPos =
                 tag.contains(TAG_LINKED_POS)
                         ? BlockPos.of(
                         tag.getLong(TAG_LINKED_POS)
                 )
                         : null;
 
+        linkedPos =
+                tag.contains(TAG_LINKED_OFFSET)
+                        ? PrintedLinks.fromOffset(
+                        worldPosition,
+                        tag.getLong(TAG_LINKED_OFFSET)
+                )
+                        : loadedAbsoluteLinkedPos;
+
         linkedSubLevelId =
                 tag.hasUUID(TAG_LINKED_SUB_LEVEL)
                         ? tag.getUUID(TAG_LINKED_SUB_LEVEL)
                         : null;
 
-        controller =
-                tag.getBoolean(TAG_CONTROLLER);
         pending =
                 tag.getBoolean(TAG_PENDING);
-        compactGeometry =
-                tag.getBoolean(TAG_COMPACT_GEOMETRY);
     }
 
     @Override
@@ -197,8 +392,16 @@ public class CardanJointBlockEntity
         tickPonderRenderYaw();
 
         if (level == null
-                || level.isClientSide
-                || !hasLink()) {
+                || level.isClientSide) {
+            return;
+        }
+
+        if (printPending) {
+            tickPrintPending();
+            return;
+        }
+
+        if (!hasLink()) {
             return;
         }
 
@@ -206,6 +409,143 @@ public class CardanJointBlockEntity
                 && isLinkedPositionLoaded()) {
             destroyFullLink(true);
         }
+    }
+
+    /**
+     * Controller side of a printed link: waits (forever) until the partner
+     * has been printed and points back, then completes the link. Never
+     * destroys or modifies anything else found at the partner position.
+     */
+    private void tickPrintPending() {
+        if (!controller
+                || printPartnerPos == null
+                || level == null) {
+            return;
+        }
+
+        if (++printPartnerCheckTicks
+                < PrintedLinks.PARTNER_CHECK_INTERVAL) {
+            return;
+        }
+
+        printPartnerCheckTicks =
+                0;
+
+        if (!level.isLoaded(printPartnerPos)) {
+            return;
+        }
+
+        BlockEntity blockEntity =
+                level.getBlockEntity(
+                        printPartnerPos
+                );
+
+        if (!(blockEntity instanceof CardanJointBlockEntity other)
+                || other == this
+                || !other.printPending
+                || other.controller
+                || !worldPosition.equals(
+                other.printPartnerPos
+        )) {
+            return;
+        }
+
+        boolean geometryValid =
+                isGeometryValid(
+                        level,
+                        worldPosition,
+                        getBlockState()
+                                .getValue(CardanJointBlock.FACING),
+                        other.worldPosition,
+                        other.getBlockState()
+                                .getValue(CardanJointBlock.FACING),
+                        MAX_LENGTH,
+                        true,
+                        compactGeometry
+                );
+
+        if (geometryValid) {
+            completePrintedLink(
+                    other
+            );
+        } else {
+            cancelPrintedLink(
+                    other
+            );
+        }
+    }
+
+    private void completePrintedLink(
+            CardanJointBlockEntity other
+    ) {
+        boolean compact =
+                compactGeometry;
+
+        clearPrintPending();
+        other.clearPrintPending();
+
+        applyLink(
+                other.getBlockPos(),
+                SableSubLevelHelper.getSubLevelId(
+                        level,
+                        other.getBlockPos()
+                ),
+                true,
+                compact
+        );
+
+        other.applyLink(
+                getBlockPos(),
+                SableSubLevelHelper.getSubLevelId(
+                        level,
+                        getBlockPos()
+                ),
+                false,
+                compact
+        );
+    }
+
+    /**
+     * Both printed ends exist but cannot form a valid cardan: both become
+     * plain unlinked joints and the controller refunds the one item charged.
+     */
+    private void cancelPrintedLink(
+            CardanJointBlockEntity other
+    ) {
+        other.clearPrintPending();
+        other.clearLinkInternal();
+
+        clearPrintPending();
+        clearLinkInternal();
+
+        if (level instanceof ServerLevel serverLevel) {
+            dropCardanItem(
+                    serverLevel
+            );
+        }
+    }
+
+    private void clearPrintPending() {
+        printPending =
+                false;
+        printPartnerPos =
+                null;
+        printPartnerCheckTicks =
+                0;
+    }
+
+    private void dropCardanItem(
+            ServerLevel serverLevel
+    ) {
+        Block.popResource(
+                serverLevel,
+                worldPosition,
+                new ItemStack(
+                        CreateMechanicalDrive
+                                .CARDAN_SHAFT_ITEM
+                                .get()
+                )
+        );
     }
 
     @Override
@@ -819,6 +1159,18 @@ public class CardanJointBlockEntity
             ServerLevel resultingLevel,
             BlockPos oldPos
     ) {
+        // Sable reloaded the copied NBT at the new position: the relative
+        // offset now points to the wrong place, the old absolute partner
+        // position is what the reciprocal rebinding below expects.
+        if (linkedPos != null
+                && loadedAbsoluteLinkedPos != null) {
+            linkedPos =
+                    loadedAbsoluteLinkedPos;
+        }
+
+        loadedAbsoluteLinkedPos =
+                null;
+
         if (!hasLink()) {
             return;
         }
@@ -910,6 +1262,26 @@ public class CardanJointBlockEntity
             return;
         }
 
+        if (printPending) {
+            // Printed end still waiting for its partner: only the controller
+            // was charged, so only the controller refunds. The partner
+            // position is never touched.
+            boolean refund =
+                    dropItem
+                            && controller;
+
+            clearPrintPending();
+            clearLinkInternal();
+
+            if (refund
+                    && level instanceof ServerLevel serverLevel) {
+                dropCardanItem(
+                        serverLevel
+                );
+            }
+            return;
+        }
+
         if (!hasLink()) {
             clearLinkInternal();
             return;
@@ -919,7 +1291,7 @@ public class CardanJointBlockEntity
                 true;
 
         CardanJointBlockEntity other =
-                getLinkedJoint();
+                getReferencingLinkedJoint();
 
         boolean shouldDrop =
                 dropItem
@@ -971,7 +1343,7 @@ public class CardanJointBlockEntity
                 true;
 
         CardanJointBlockEntity other =
-                getLinkedJoint();
+                getReferencingLinkedJoint();
 
         if (other != null) {
             other.destroyingLink =
@@ -984,9 +1356,11 @@ public class CardanJointBlockEntity
 
         BlockPos ownPos =
                 getBlockPos();
+        // Only a joint that links back to us is destroyed; never whatever
+        // block happens to sit at a stale linked position.
         BlockPos otherPos =
                 other == null
-                        ? linkedPos
+                        ? null
                         : other.getBlockPos();
 
         clearLinkInternal();
@@ -1127,6 +1501,19 @@ public class CardanJointBlockEntity
 
         return blockEntity instanceof CardanJointBlockEntity joint
                 ? joint
+                : null;
+    }
+
+    /** The joint at linkedPos, only if it actually links back to this one. */
+    @Nullable
+    private CardanJointBlockEntity getReferencingLinkedJoint() {
+        CardanJointBlockEntity other =
+                getLinkedJoint();
+
+        return other != null
+                && other != this
+                && references(other)
+                ? other
                 : null;
     }
 

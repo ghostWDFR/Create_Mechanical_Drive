@@ -1,5 +1,8 @@
 package dev.createmechanicaldrive.content.tracks.mounts.idler;
 
+import dev.createmechanicaldrive.content.schematic.BlockStateTransforms;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
 import com.simibubi.create.foundation.block.IBE;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
@@ -95,13 +98,11 @@ public class IdlerMountBlock extends Block
             LevelReader level,
             BlockPos pos
     ) {
+        // Any block can carry the idler (slopes, panels, ...): hulls rarely
+        // offer a full face where the idler has to sit. Only air pops it off.
         Direction outputDirection = state.getValue(HORIZONTAL_FACING);
         BlockPos supportPos = pos.relative(outputDirection.getOpposite());
-        return level.getBlockState(supportPos).isFaceSturdy(
-                level,
-                supportPos,
-                outputDirection
-        );
+        return !level.getBlockState(supportPos).isAir();
     }
 
     @Override
@@ -410,5 +411,16 @@ public class IdlerMountBlock extends Block
         }
 
         return shapes;
+    }
+
+    /** Turns every orientation property (schematics, contraptions, sub-levels). */
+    @Override
+    public BlockState rotate(BlockState state, Rotation rotation) {
+        return BlockStateTransforms.rotate(state, rotation);
+    }
+
+    @Override
+    public BlockState mirror(BlockState state, Mirror mirror) {
+        return BlockStateTransforms.mirror(state, mirror);
     }
 }

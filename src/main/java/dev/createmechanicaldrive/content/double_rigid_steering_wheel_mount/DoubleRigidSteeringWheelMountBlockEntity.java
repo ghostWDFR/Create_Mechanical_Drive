@@ -1,5 +1,7 @@
 package dev.createmechanicaldrive.content.double_rigid_steering_wheel_mount;
 
+import net.minecraft.core.HolderLookup;
+import dev.createmechanicaldrive.content.schematic.AssembledSchematicNbt;
 import com.simibubi.create.api.schematic.requirement.SpecialBlockEntityItemRequirement;
 import com.simibubi.create.content.equipment.clipboard.ClipboardCloneable;
 import com.simibubi.create.content.kinetics.base.KineticBlock;
@@ -1862,18 +1864,13 @@ public class DoubleRigidSteeringWheelMountBlockEntity extends KineticBlockEntity
         return lastStressApplied;
     }
 
+    /** Schematicannon: print with its contents, charged by the block's requirements. */
     @Override
-    public ItemRequirement getRequiredItems(BlockState state) {
-        List<StackRequirement> requirements = new ArrayList<>();
-        for (int slot = 0; slot < inventory.getSlots(); slot++) {
-            ItemStack wheel = getWheel(slot);
-            if (!wheel.isEmpty()) {
-                requirements.add(new StackRequirement(wheel, ItemUseType.CONSUME));
-            }
-        }
-        return requirements.isEmpty()
-                ? super.getRequiredItems(state)
-                : new ItemRequirement(requirements);
+    public void writeSafe(CompoundTag tag, HolderLookup.Provider registries) {
+        super.writeSafe(tag, registries);
+        CompoundTag full = new CompoundTag();
+        write(full, registries, false);
+        AssembledSchematicNbt.copyAssembled(full, tag);
     }
 
     @Override

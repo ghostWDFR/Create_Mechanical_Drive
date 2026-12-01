@@ -4,6 +4,10 @@ import com.simibubi.create.content.kinetics.KineticNetwork;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.content.kinetics.simpleRelays.ICogWheel;
 import dev.createmechanicaldrive.content.gear_reducer.GearReducerKinetics;
+import dev.createmechanicaldrive.content.stirling_engine.FlywheelInertia;
+import dev.createmechanicaldrive.content.stirling_engine.FlywheelInertiaHolder;
+import dev.createmechanicaldrive.content.stirling_engine.FlywheelSupport;
+import dev.createmechanicaldrive.content.stirling_engine.StirlingEngineFlywheelBlockEntity;
 import dev.createmechanicaldrive.content.steering_wheel.SteeringWheelBlockEntity;
 import dev.createmechanicaldrive.content.steering_wheel_mount.SteeringWheelMountBlockEntity;
 import dev.createmechanicaldrive.content.rigid_steering_wheel_mount.RigidSteeringWheelMountBlockEntity;
@@ -21,10 +25,39 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(KineticBlockEntity.class)
 public abstract class KineticBlockEntityMixin
-        implements TankTransmissionSteeringControlPassThrough {
+        implements TankTransmissionSteeringControlPassThrough, FlywheelInertiaHolder {
+
+    /** Spin-up of other mods' flywheels (Create's flywheel, addon flywheels). */
+    @Unique
+    private FlywheelInertia createMechanicalDrive$flywheelInertia;
+
+    @Unique
+    private float createMechanicalDrive$previousFlywheelEfficiency =
+            -1.0F;
+
+    @Unique
+    private KineticNetwork createMechanicalDrive$removedFlywheelNetwork;
+
+    @Override
+    public FlywheelInertia mechanicalDrive$getFlywheelInertia() {
+        if (createMechanicalDrive$flywheelInertia == null) {
+            createMechanicalDrive$flywheelInertia =
+                    new FlywheelInertia();
+        }
+
+        return createMechanicalDrive$flywheelInertia;
+    }
 
     @Unique
     private boolean createMechanicalDrive$gearReducerVirtualOutput;
+
+    /**
+     * True while a worm gear drives this cog as a virtual generator. Any
+     * Create generator owns a network keyed by its own position, so "owns its
+     * network and has no source" alone does not mean the network is ours.
+     */
+    @Unique
+    private boolean createMechanicalDrive$wormVirtualOutput;
 
     @Unique
     private boolean createMechanicalDrive$tankSteeringControlPassThrough;
@@ -165,6 +198,10 @@ public abstract class KineticBlockEntityMixin
             return;
         }
 
+        createMechanicalDrive$updateForeignFlywheel(
+                self
+        );
+
         if (
                 createMechanicalDrive$updateGearReducerOutput(
                         self
@@ -233,6 +270,9 @@ public abstract class KineticBlockEntityMixin
                 generatedSpeed != 0.0F
                         && !self.hasSource()
         ) {
+            createMechanicalDrive$wormVirtualOutput =
+                    true;
+
             if (!ownsOutputNetwork) {
                 float previousSpeed =
                         self.getTheoreticalSpeed();
@@ -296,9 +336,13 @@ public abstract class KineticBlockEntityMixin
         }
 
         if (
-                ownsOutputNetwork
+                createMechanicalDrive$wormVirtualOutput
+                        && ownsOutputNetwork
                         && !self.hasSource()
         ) {
+            createMechanicalDrive$wormVirtualOutput =
+                    false;
+
             float previousSpeed =
                     self.getTheoreticalSpeed();
 
@@ -317,6 +361,90 @@ public abstract class KineticBlockEntityMixin
             );
 
             self.sendData();
+        }
+    }
+
+    @Unique
+    private void createMechanicalDrive$updateForeignFlywheel(
+            KineticBlockEntity self
+    ) {
+        // The Stirling Engine Flywheel runs its own inertia.
+        if (
+                self instanceof StirlingEngineFlywheelBlockEntity
+                        || !FlywheelSupport.isFlywheel(self)
+        ) {
+            return;
+        }
+
+        FlywheelInertia inertia =
+                mechanicalDrive$getFlywheelInertia();
+
+        inertia.tick(
+                self.getSpeed()
+        );
+
+        float efficiency =
+                inertia.getEfficiency(
+                        self.getSpeed()
+                );
+
+        if (
+                Math.abs(
+                        efficiency
+                                - createMechanicalDrive$previousFlywheelEfficiency
+                ) < 0.01F
+        ) {
+            return;
+        }
+
+        createMechanicalDrive$previousFlywheelEfficiency =
+                efficiency;
+
+        if (self.hasNetwork()) {
+            self.getOrCreateNetwork()
+                    .updateNetwork();
+        }
+    }
+
+    @Inject(
+            method = "remove",
+            at = @At("HEAD")
+    )
+    private void createMechanicalDrive$rememberFlywheelNetwork(
+            CallbackInfo ci
+    ) {
+        KineticBlockEntity self =
+                (KineticBlockEntity) (Object) this;
+
+        createMechanicalDrive$removedFlywheelNetwork =
+                self.getLevel() != null
+                        && !self.getLevel().isClientSide
+                        && !(self instanceof StirlingEngineFlywheelBlockEntity)
+                        && FlywheelSupport.isFlywheel(self)
+                        && self.hasNetwork()
+                        ? self.getOrCreateNetwork()
+                        : null;
+    }
+
+    @Inject(
+            method = "remove",
+            at = @At("TAIL")
+    )
+    private void createMechanicalDrive$refreshAfterFlywheelRemoved(
+            CallbackInfo ci
+    ) {
+        KineticNetwork network =
+                createMechanicalDrive$removedFlywheelNetwork;
+
+        createMechanicalDrive$removedFlywheelNetwork =
+                null;
+
+        // Drops the removed flywheel's bonus right away.
+        if (
+                network != null
+                        && !network.members.isEmpty()
+        ) {
+            network.updateNetwork();
         }
     }
 

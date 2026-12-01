@@ -1,5 +1,8 @@
 package dev.createmechanicaldrive.content.gearbox;
 
+import dev.createmechanicaldrive.content.schematic.BlockStateTransforms;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -472,5 +475,16 @@ public class GearboxLinearLeverBlock
                 blockEntity
         ) -> ((GearboxLinearLeverBlockEntity) blockEntity)
                 .tickAnimation();
+    }
+
+    /** Turns every orientation property (schematics, contraptions, sub-levels). */
+    @Override
+    public BlockState rotate(BlockState state, Rotation rotation) {
+        return BlockStateTransforms.rotate(state, rotation);
+    }
+
+    @Override
+    public BlockState mirror(BlockState state, Mirror mirror) {
+        return BlockStateTransforms.mirror(state, mirror);
     }
 }

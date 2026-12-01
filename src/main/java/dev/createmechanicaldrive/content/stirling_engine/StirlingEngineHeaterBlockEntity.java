@@ -138,6 +138,13 @@ public class StirlingEngineHeaterBlockEntity extends BlockEntity implements IHav
         return cover;
     }
 
+    /** Schematicannon data: only the installed cover, never the heat. */
+    public void writeSchematicSafe(CompoundTag tag) {
+        if (cover && !coverRemoving) {
+            tag.putBoolean(COVER_TAG, true);
+        }
+    }
+
     public boolean isCoverRemoving() {
         return coverRemoving;
     }

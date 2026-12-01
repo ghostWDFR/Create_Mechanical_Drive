@@ -1,0 +1,32 @@
+{
+  "type": "create:mechanical_crafting",
+  "accept_mirrored": false,
+  "pattern": [
+    " BSB ",
+    "BCGCB",
+    "SLGLS",
+    "BCGCB",
+    " BSB "
+  ],
+  "key": {
+    "B": {
+      "item": "create:brass_sheet"
+    },
+    "C": {
+      "item": "create:copper_sheet"
+    },
+    "S": {
+      "item": "create:shaft"
+    },
+    "G": {
+      "item": "create:cogwheel"
+    },
+    "L": {
+      "item": "create:large_cogwheel"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:stirling_engine_output",
+    "count": 1
+  }
+}

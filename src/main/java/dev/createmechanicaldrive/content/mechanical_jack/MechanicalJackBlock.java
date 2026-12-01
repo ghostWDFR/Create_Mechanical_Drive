@@ -1,5 +1,8 @@
 package dev.createmechanicaldrive.content.mechanical_jack;
 
+import dev.createmechanicaldrive.content.schematic.BlockStateTransforms;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import com.simibubi.create.content.kinetics.base.HorizontalKineticBlock;
 import com.simibubi.create.foundation.block.IBE;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
@@ -703,5 +706,16 @@ public class MechanicalJackBlock
                 state,
                 player
         );
+    }
+
+    /** Turns every orientation property (schematics, contraptions, sub-levels). */
+    @Override
+    public BlockState rotate(BlockState state, Rotation rotation) {
+        return BlockStateTransforms.rotate(state, rotation);
+    }
+
+    @Override
+    public BlockState mirror(BlockState state, Mirror mirror) {
+        return BlockStateTransforms.mirror(state, mirror);
     }
 }

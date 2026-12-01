@@ -1,0 +1,26 @@
+{
+  "type": "create:mechanical_crafting",
+  "accept_mirrored": false,
+  "pattern": [
+    " III ",
+    "IBTBI",
+    "IT TI",
+    "IBTBI",
+    " III "
+  ],
+  "key": {
+    "B": {
+      "item": "create:brass_sheet"
+    },
+    "I": {
+      "item": "create:iron_sheet"
+    },
+    "T": {
+      "item": "minecraft:cyan_terracotta"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:stirling_engine_heater_cover",
+    "count": 1
+  }
+}

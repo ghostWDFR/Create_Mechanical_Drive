@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "D",
+    "R",
+    "D"
+  ],
+  "key": {
+    "D": {
+      "item": "mechanical_drive:tank_idler_wheel"
+    },
+    "R": {
+      "item": "mechanical_drive:iron_rod"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:idler_wheel",
+    "count": 1
+  }
+}

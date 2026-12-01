@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "YSY"
+  ],
+  "key": {
+    "Y": {
+      "item": "mechanical_drive:cardan_yoke_element"
+    },
+    "S": {
+      "item": "create:shaft"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:cardan_element",
+    "count": 1
+  }
+}

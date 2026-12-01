@@ -1,5 +1,11 @@
 package dev.createmechanicaldrive.content.tracks.mounts.sprocket;
 
+import dev.createmechanicaldrive.content.tracks.chain.TrackType;
+import dev.createmechanicaldrive.CreateMechanicalDrive;
+import java.util.List;
+import java.util.ArrayList;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
+import dev.createmechanicaldrive.content.schematic.AssembledSchematicNbt;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import dev.createmechanicaldrive.content.tracks.chain.TrackAssembly;
 import dev.createmechanicaldrive.content.tracks.chain.TrackAssemblyManager;
@@ -245,6 +251,34 @@ public class SprocketMountBlockEntity extends KineticBlockEntity
         }
     }
 
+    /** Schematicannon: print with its contents, charged by the block's requirements. */
+    @Override
+    public void writeSafe(CompoundTag tag, HolderLookup.Provider registries) {
+        super.writeSafe(tag, registries);
+        CompoundTag full = new CompoundTag();
+        write(full, registries, false);
+        AssembledSchematicNbt.copyAssembled(full, tag);
+    }
+
+    /** Schematicannon: the sprocket wheel and, for a whole track, its links. */
+    @Override
+    public ItemRequirement getRequiredItems(BlockState state) {
+        List<ItemRequirement.StackRequirement> requirements = new ArrayList<>();
+        AssembledSchematicNbt.require(requirements, getAttachment());
+        if (trackAssembly != null) {
+            requirements.add(new ItemRequirement.StackRequirement(
+                    new ItemStack(
+                            trackAssembly.type() == TrackType.NARROW
+                                    ? CreateMechanicalDrive.NARROW_TRACK_LINK_ITEM.get()
+                                    : CreateMechanicalDrive.WIDE_TRACK_LINK_ITEM.get(),
+                            trackAssembly.linkCount()
+                    ),
+                    ItemRequirement.ItemUseType.CONSUME
+            ));
+        }
+        return super.getRequiredItems(state).union(new ItemRequirement(requirements));
+    }
+
     @Override
     protected void write(
             CompoundTag tag,
@@ -257,7 +291,7 @@ public class SprocketMountBlockEntity extends KineticBlockEntity
                 getAttachment().saveOptional(registries)
         );
         if (trackAssembly != null) {
-            tag.put(TRACK_ASSEMBLY_TAG, trackAssembly.write());
+            tag.put(TRACK_ASSEMBLY_TAG, trackAssembly.write(worldPosition, getBlockState()));
         }
         tag.putDouble(TRACK_SAG_TAG, trackSag);
         tag.putDouble(TRACK_SAG_VELOCITY_TAG, trackSagVelocity);
@@ -275,7 +309,11 @@ public class SprocketMountBlockEntity extends KineticBlockEntity
                 tag.getCompound(ATTACHMENT_TAG)
         ));
         TrackAssembly loadedAssembly = tag.contains(TRACK_ASSEMBLY_TAG)
-                ? TrackAssembly.read(tag.getCompound(TRACK_ASSEMBLY_TAG))
+                ? TrackAssembly.read(
+                        tag.getCompound(TRACK_ASSEMBLY_TAG),
+                        worldPosition,
+                        getBlockState()
+                )
                 : null;
         boolean assemblyChanged = !java.util.Objects.equals(
                 trackAssembly,

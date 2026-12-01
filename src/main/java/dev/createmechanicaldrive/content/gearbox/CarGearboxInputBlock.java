@@ -1,5 +1,8 @@
 package dev.createmechanicaldrive.content.gearbox;
 
+import dev.createmechanicaldrive.content.schematic.BlockStateTransforms;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
 import com.simibubi.create.content.kinetics.base.IRotate;
@@ -180,5 +183,16 @@ public class CarGearboxInputBlock extends RotatedPillarKineticBlock implements I
     @Override
     public BlockEntityType<? extends CarGearboxInputBlockEntity> getBlockEntityType() {
         return CreateMechanicalDrive.GEARBOX_INPUT_BLOCK_ENTITY.get();
+    }
+
+    /** Turns every orientation property (schematics, contraptions, sub-levels). */
+    @Override
+    public BlockState rotate(BlockState state, Rotation rotation) {
+        return BlockStateTransforms.rotate(state, rotation);
+    }
+
+    @Override
+    public BlockState mirror(BlockState state, Mirror mirror) {
+        return BlockStateTransforms.mirror(state, mirror);
     }
 }

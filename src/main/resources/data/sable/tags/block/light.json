@@ -1,0 +1,26 @@
+{
+  "replace": false,
+  "values": [
+    "mechanical_drive:dog_clutch",
+    "mechanical_drive:dog_clutch_engaged",
+    "mechanical_drive:overrunning_clutch",
+    "mechanical_drive:shaft_distributor",
+    "mechanical_drive:four_way_shaft_distributor",
+    "mechanical_drive:rotary_limiter",
+    "mechanical_drive:angle_gear",
+    "mechanical_drive:worm_gear_regular",
+    "mechanical_drive:worm_gear_small",
+    "mechanical_drive:chain_gear",
+    "mechanical_drive:cardan_joint",
+    "mechanical_drive:rigid_link_joint",
+    "mechanical_drive:suspension_strut_joint",
+    "mechanical_drive:gearbox_lever_axial",
+    "mechanical_drive:gearbox_lever_linear",
+    "mechanical_drive:steering_wheel",
+    "mechanical_drive:seat",
+    "mechanical_drive:flat_seat",
+    "mechanical_drive:hand_crank",
+    "mechanical_drive:mechanical_starter",
+    "mechanical_drive:shaft_marker"
+  ]
+}

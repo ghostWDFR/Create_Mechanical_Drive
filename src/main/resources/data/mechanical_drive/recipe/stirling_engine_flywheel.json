@@ -1,0 +1,30 @@
+{
+  "type": "create:mechanical_crafting",
+  "accept_mirrored": false,
+  "pattern": [
+    " IIIII ",
+    "IIAAAII",
+    "IACCCAI",
+    "IACSCAI",
+    "IACCCAI",
+    "IIAAAII",
+    " IIIII "
+  ],
+  "key": {
+    "I": {
+      "item": "create:iron_sheet"
+    },
+    "A": {
+      "item": "create:andesite_alloy"
+    },
+    "C": {
+      "item": "create:large_cogwheel"
+    },
+    "S": {
+      "item": "create:shaft"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:stirling_engine_flywheel"
+  }
+}

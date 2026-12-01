@@ -1,9 +1,13 @@
 package dev.createmechanicaldrive.content.chain_linkage;
 
+import com.simibubi.create.api.contraption.transformable.TransformableBlockEntity;
+import com.simibubi.create.content.contraptions.StructureTransform;
 import com.simibubi.create.content.kinetics.base.IRotate;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import dev.createmechanicaldrive.compat.SableSubLevelHelper;
+import dev.createmechanicaldrive.content.schematic.PrintedLinks;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.physics.force.ForceTotal;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
@@ -31,15 +35,25 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
 public class ChainGearBlockEntity
         extends KineticBlockEntity
-        implements BlockEntitySubLevelActor {
+        implements BlockEntitySubLevelActor, TransformableBlockEntity {
 
     private static final String LOOP_TAG = "ChainLoop";
+
+    /** Loop positions relative to this gear (survives schematics). */
+    private static final String LOOP_OFFSETS_TAG = "ChainLoopOffsets";
+
+    /** False for flexible / cross-sub-level loops, which are never printed. */
+    private static final String SAME_FRAME_TAG = "ChainSameFrame";
+
+    /** Printed by a Schematicannon, inert until every member is printed. */
+    private static final String PRINT_PENDING_TAG = "ChainPrintPending";
 
     private static final String INDEX_TAG = "ChainIndex";
 
@@ -80,6 +94,10 @@ public class ChainGearBlockEntity
     @Nullable
     private UUID connectedSubLevelId;
 
+    private boolean printPending;
+    private boolean savedSameFrame = true;
+    private int printCheckTicks;
+
     private boolean ponderFlexibleChainRender;
     private Vec3 previousPonderRenderOffset = Vec3.ZERO;
     private Vec3 targetPonderRenderOffset = Vec3.ZERO;
@@ -117,8 +135,34 @@ public class ChainGearBlockEntity
         writeChain(
                 tag
         );
+
+        writeLoopOffsets(
+                tag,
+                worldPosition
+        );
+
+        if (!clientPacket) {
+            tag.putBoolean(
+                    SAME_FRAME_TAG,
+                    isChainSameFrame()
+            );
+        }
+
+        if (printPending) {
+            tag.putBoolean(
+                    PRINT_PENDING_TAG,
+                    true
+            );
+        }
     }
 
+    /**
+     * Schematicannon data for the printed copy: only the loop shape relative
+     * to this gear, its index and (controller only) the chains it paid for.
+     * The printed loop starts pending and stays inert until it is complete.
+     * Flexible / cross-sub-level loops are not printed: the gear is printed
+     * unlinked.
+     */
     @Override
     public void writeSafe(
             CompoundTag tag,
@@ -129,9 +173,97 @@ public class ChainGearBlockEntity
                 registries
         );
 
-        writeChain(
-                tag
+        if (!isPrintableLoop()) {
+            return;
+        }
+
+        writeLoopOffsets(
+                tag,
+                chainLoop.get(chainIndex)
         );
+
+        tag.putInt(
+                INDEX_TAG,
+                chainIndex
+        );
+
+        tag.putInt(
+                CHAINS_TO_REFUND_TAG,
+                chainIndex == 0
+                        ? chainsToRefund
+                        : 0
+        );
+
+        tag.putBoolean(
+                SAME_FRAME_TAG,
+                true
+        );
+
+        tag.putBoolean(
+                PRINT_PENDING_TAG,
+                true
+        );
+    }
+
+    private void writeLoopOffsets(
+            CompoundTag tag,
+            BlockPos anchor
+    ) {
+        long[] offsets =
+                new long[chainLoop.size()];
+
+        for (int i = 0; i < offsets.length; i++) {
+            offsets[i] =
+                    PrintedLinks.toOffset(
+                            anchor,
+                            chainLoop.get(i)
+                    );
+        }
+
+        tag.putLongArray(
+                LOOP_OFFSETS_TAG,
+                offsets
+        );
+    }
+
+    /**
+     * Rotates/mirrors the loop around this gear (Schematicannon, contraption
+     * disassembly). Offsets are taken from this gear's own recorded loop
+     * entry, so data still holding the original build's absolute positions is
+     * moved to this gear's position too. Mirroring reverses the winding, which
+     * {@link ChainLinkageValidator#isValidLoop} accepts (it only checks that
+     * every turn matches the loop's own winding).
+     */
+    @Override
+    public void transform(
+            BlockEntity blockEntity,
+            StructureTransform transform
+    ) {
+        if (!hasChainLoop()) {
+            return;
+        }
+
+        BlockPos anchor =
+                chainLoop.get(chainIndex);
+
+        List<BlockPos> transformed =
+                new ArrayList<>(chainLoop.size());
+
+        for (BlockPos pos : chainLoop) {
+            transformed.add(
+                    worldPosition.offset(
+                            PrintedLinks.transformOffset(
+                                    transform,
+                                    pos.subtract(anchor)
+                            )
+                    )
+            );
+        }
+
+        chainLoop =
+                List.copyOf(transformed);
+
+        notifyUpdate();
     }
 
     @Override
@@ -168,6 +300,13 @@ public class ChainGearBlockEntity
                         ? tag.getUUID(CONNECTED_SUB_LEVEL_TAG)
                         : null;
 
+        printPending =
+                tag.getBoolean(PRINT_PENDING_TAG);
+
+        savedSameFrame =
+                !tag.contains(SAME_FRAME_TAG)
+                        || tag.getBoolean(SAME_FRAME_TAG);
+
         ListTag list =
                 tag.getList(
                         LOOP_TAG,
@@ -176,6 +315,24 @@ public class ChainGearBlockEntity
 
         List<BlockPos> positions =
                 new ArrayList<>();
+
+        // The absolute list wins whenever present: Sable assembly reloads this
+        // data at the new position and afterAssemblyMove rebinds the stale
+        // absolute addresses. Printed (writeSafe) data only carries offsets.
+        if (list.isEmpty()
+                && tag.contains(
+                LOOP_OFFSETS_TAG,
+                Tag.TAG_LONG_ARRAY
+        )) {
+            for (long offset : tag.getLongArray(LOOP_OFFSETS_TAG)) {
+                positions.add(
+                        PrintedLinks.fromOffset(
+                                worldPosition,
+                                offset
+                        )
+                );
+            }
+        }
 
         for (int i = 0; i < list.size(); i++) {
             CompoundTag posTag =
@@ -272,6 +429,94 @@ public class ChainGearBlockEntity
                 && chainLoop.size() >= ChainLinkageValidator.MIN_GEARS;
     }
 
+    /** Linked and working: not a printed loop still waiting for members. */
+    public boolean isChainActive() {
+        return hasChainLoop()
+                && !printPending;
+    }
+
+    public boolean isPrintPending() {
+        return hasChainLoop()
+                && printPending;
+    }
+
+    /** Every loop member is in this gear's frame (world or one sub-level). */
+    private boolean isChainSameFrame() {
+        if (!hasChainLoop()) {
+            return false;
+        }
+
+        if (printPending) {
+            return true;
+        }
+
+        if (!savedSameFrame
+                || hasFlexibleTwoGearChain()
+                || connectedSubLevelId != null) {
+            return false;
+        }
+
+        if (!PrintedLinks.isLiveInWorld(this)) {
+            return true;
+        }
+
+        BlockPos ownPos =
+                chainLoop.get(chainIndex);
+
+        for (BlockPos pos : chainLoop) {
+            if (!sameSubLevel(
+                    ownPos,
+                    pos
+            )) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private boolean isPrintableLoop() {
+        return hasChainLoop()
+                && (printPending || isChainSameFrame());
+    }
+
+    /** Schematicannon: the controller also costs the chains of its loop. */
+    @Override
+    public ItemRequirement getRequiredItems(
+            BlockState state
+    ) {
+        ItemRequirement requirement =
+                super.getRequiredItems(state);
+
+        if (!isPrintableLoop()
+                || chainIndex != 0
+                || hasFlexibleTwoGearChain()) {
+            return requirement;
+        }
+
+        int chains =
+                Math.min(
+                        chainsToRefund,
+                        ChainLinkageValidator.getChainsRequired(
+                                chainLoop
+                        )
+                );
+
+        if (chains <= 0) {
+            return requirement;
+        }
+
+        return requirement.union(
+                new ItemRequirement(
+                        ItemRequirement.ItemUseType.CONSUME,
+                        new ItemStack(
+                                CreateMechanicalDrive.CHAIN_LINKAGE_ITEM.get(),
+                                chains
+                        )
+                )
+        );
+    }
+
     public boolean isChainController() {
         return hasChainLoop()
                 && chainIndex == 0;
@@ -316,7 +561,8 @@ public class ChainGearBlockEntity
                             ? level.getBlockEntity(pos)
                             : null;
 
-            if (blockEntity instanceof ChainGearBlockEntity gear) {
+            if (blockEntity instanceof ChainGearBlockEntity gear
+                    && gear.chainLoop.equals(loop)) {
                 gear.chainsToRefund =
                         0;
 
@@ -386,6 +632,12 @@ public class ChainGearBlockEntity
         this.connectedSubLevelId =
                 connectedSubLevelId;
 
+        printPending =
+                false;
+
+        savedSameFrame =
+                true;
+
         setChanged();
         sendData();
     }
@@ -411,6 +663,12 @@ public class ChainGearBlockEntity
 
         connectedSubLevelId =
                 null;
+
+        printPending =
+                false;
+
+        savedSameFrame =
+                true;
 
         setChanged();
         sendData();
@@ -739,11 +997,12 @@ public class ChainGearBlockEntity
 
         gears.add(this);
 
-        for (BlockPos pos : loop) {
+        for (int i = 0; i < loop.size(); i++) {
             BlockEntity blockEntity =
-                    level.getBlockEntity(pos);
+                    level.getBlockEntity(loop.get(i));
 
             if (blockEntity instanceof ChainGearBlockEntity gear
+                    && gear.isLoopMember(loop, i)
                     && !gears.contains(gear)) {
                 gears.add(gear);
             }
@@ -797,11 +1056,14 @@ public class ChainGearBlockEntity
         }
 
         BlockEntity controller =
-                level.getBlockEntity(
+                chainIndex == 0
+                        ? this
+                        : level.getBlockEntity(
                         loop.getFirst()
                 );
 
-        if (controller instanceof ChainGearBlockEntity gear) {
+        if (controller instanceof ChainGearBlockEntity gear
+                && gear.isLoopMember(loop, 0)) {
             if (gear.hasFlexibleTwoGearChain()) {
                 return gear.chainsToRefund;
             }
@@ -824,6 +1086,150 @@ public class ChainGearBlockEntity
                         loop
                 )
         );
+    }
+
+    /** Same loop record at the same index: a real member, not a stranger. */
+    private boolean isLoopMember(
+            List<BlockPos> loop,
+            int index
+    ) {
+        return hasChainLoop()
+                && chainIndex == index
+                && chainLoop.equals(loop);
+    }
+
+    /**
+     * Pending printed loop, run by its controller: completes once every
+     * position holds a matching gear. Bare gears with the right axis (the
+     * Schematicannon skips identical block states) are adopted. Gears of other
+     * loops, wrong axes and other blocks are never touched: the loop just
+     * keeps waiting.
+     */
+    private void tickPrintCompletion() {
+        if (chainIndex != 0
+                || !(level instanceof ServerLevel serverLevel)) {
+            return;
+        }
+
+        if (++printCheckTicks < PrintedLinks.PARTNER_CHECK_INTERVAL) {
+            return;
+        }
+
+        printCheckTicks =
+                0;
+
+        List<BlockPos> loop =
+                List.copyOf(chainLoop);
+
+        if (!loop.get(chainIndex).equals(worldPosition)) {
+            return;
+        }
+
+        if (new HashSet<>(loop).size() != loop.size()) {
+            destroyChain(true);
+            return;
+        }
+
+        Direction.Axis axis =
+                getBlockState().getValue(
+                        ChainGearBlock.AXIS
+                );
+
+        List<ChainGearBlockEntity> members =
+                new ArrayList<>();
+
+        List<Integer> adoptIndices =
+                new ArrayList<>();
+
+        for (int i = 0; i < loop.size(); i++) {
+            if (i == chainIndex) {
+                members.add(this);
+                continue;
+            }
+
+            BlockPos pos =
+                    loop.get(i);
+
+            if (!serverLevel.isLoaded(pos)) {
+                return;
+            }
+
+            BlockState state =
+                    serverLevel.getBlockState(pos);
+
+            if (!state.is(CreateMechanicalDrive.CHAIN_GEAR.get())
+                    || state.getValue(ChainGearBlock.AXIS) != axis
+                    || !(serverLevel.getBlockEntity(pos)
+                    instanceof ChainGearBlockEntity gear)
+                    || gear.isRemoved()
+                    || !sameSubLevel(worldPosition, pos)) {
+                return;
+            }
+
+            if (gear.hasChainLoop()) {
+                if (!gear.printPending
+                        || !gear.isLoopMember(loop, i)) {
+                    return;
+                }
+            } else {
+                adoptIndices.add(i);
+            }
+
+            members.add(gear);
+        }
+
+        if (!ChainLinkageValidator.isValidLoop(
+                loop,
+                axis
+        )) {
+            destroyChain(true);
+            return;
+        }
+
+        for (int i : adoptIndices) {
+            ChainGearBlockEntity gear =
+                    members.get(i);
+
+            gear.chainLoop =
+                    loop;
+
+            gear.chainIndex =
+                    i;
+
+            gear.chainsToRefund =
+                    0;
+
+            gear.initialCenterDistance =
+                    0.0D;
+
+            gear.initialLoopLength =
+                    0.0D;
+
+            gear.initialPhysicsDistance =
+                    0.0D;
+
+            gear.connectedSubLevelId =
+                    null;
+
+            gear.savedSameFrame =
+                    true;
+        }
+
+        for (ChainGearBlockEntity gear : members) {
+            gear.printPending =
+                    false;
+
+            gear.setChanged();
+            gear.sendData();
+        }
+
+        for (ChainGearBlockEntity gear : members) {
+            gear.detachKinetics();
+        }
+
+        for (ChainGearBlockEntity gear : members) {
+            gear.attachKinetics();
+        }
     }
 
     @Override
@@ -875,6 +1281,10 @@ public class ChainGearBlockEntity
             return neighbours;
         }
 
+        if (!isChainActive()) {
+            return neighbours;
+        }
+
         addIfMissing(
                 neighbours,
                 previousChainPos()
@@ -919,6 +1329,11 @@ public class ChainGearBlockEntity
             return;
         }
 
+        if (printPending) {
+            tickPrintCompletion();
+            return;
+        }
+
         if (hasFlexibleTwoGearChain()
                 && !isFlexibleTwoGearChainCurrentlyValid()) {
 
@@ -941,6 +1356,7 @@ public class ChainGearBlockEntity
     ) {
         if (level == null
                 || level.isClientSide
+                || !isChainActive()
                 || !hasFlexibleTwoGearChain()
                 || initialPhysicsDistance <= 0.0D
                 || timeStep <= 0.0D) {
@@ -1159,7 +1575,7 @@ public class ChainGearBlockEntity
     }
     private void repairLegacyAssemblyAddress() {
         if (!(level instanceof ServerLevel serverLevel)
-                || !hasChainLoop()
+                || !isChainActive()
                 || chainIndex < 0
                 || chainIndex >= chainLoop.size()) {
             return;
@@ -1683,7 +2099,7 @@ public class ChainGearBlockEntity
 
     @Nullable
     private StraightChainGeometry getStraightChainGeometry() {
-        if (!hasChainLoop()
+        if (!isChainActive()
                 || chainLoop.size() != 2
                 || level == null
                 || !sameSubLevel(
@@ -1871,8 +2287,8 @@ public class ChainGearBlockEntity
     private boolean isLinkedNeighbour(
             ChainGearBlockEntity other
     ) {
-        if (!hasChainLoop()
-                || !other.hasChainLoop()) {
+        if (!isChainActive()
+                || !other.isChainActive()) {
             return false;
         }
 
@@ -1957,6 +2373,7 @@ public class ChainGearBlockEntity
     @Nullable
     private Iterable<@NotNull SubLevel> getConnectedSubLevelDependency() {
         if (connectedSubLevelId == null
+                || !isChainActive()
                 || level == null) {
             return null;
         }

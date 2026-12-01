@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "  W",
+    "SSW"
+  ],
+  "key": {
+    "S": {
+      "item": "create:shaft"
+    },
+    "W": {
+      "item": "minecraft:white_wool"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:shaft_marker",
+    "count": 3
+  }
+}

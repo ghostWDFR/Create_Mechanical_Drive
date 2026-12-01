@@ -1,0 +1,23 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "S",
+    "R",
+    "A"
+  ],
+  "key": {
+    "S": {
+      "item": "simulated:spring"
+    },
+    "R": {
+      "item": "mechanical_drive:iron_rod"
+    },
+    "A": {
+      "item": "create:andesite_alloy"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:suspension_strut",
+    "count": 1
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " S ",
+    "MSM",
+    " S "
+  ],
+  "key": {
+    "S": {
+      "item": "create:shaft"
+    },
+    "M": {
+      "item": "mechanical_drive:rigid_wheel_mount"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:double_rigid_wheel_mount",
+    "count": 1
+  }
+}

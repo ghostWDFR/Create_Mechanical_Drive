@@ -1,0 +1,12 @@
+{
+  "replace": false,
+  "values": [
+    "mechanical_drive:hand_crank",
+    "mechanical_drive:worm_gear_regular",
+    "mechanical_drive:worm_gear_small",
+    "mechanical_drive:dog_clutch",
+    "mechanical_drive:dog_clutch_engaged",
+    "mechanical_drive:seat",
+    "mechanical_drive:flat_seat"
+  ]
+}

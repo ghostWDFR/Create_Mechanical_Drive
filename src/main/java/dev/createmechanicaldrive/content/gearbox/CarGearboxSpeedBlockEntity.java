@@ -10,6 +10,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.INamedIc
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollOptionBehaviour;
 import com.simibubi.create.foundation.gui.AllIcons;
 import com.simibubi.create.foundation.utility.CreateLang;
+import com.simibubi.create.infrastructure.config.AllConfigs;
 import net.createmod.catnip.math.VecHelper;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -202,7 +203,39 @@ public class CarGearboxSpeedBlockEntity extends SplitShaftBlockEntity {
         }
         modifier *= getOutputDirectionMultiplier();
 
-        return modifier;
+        return clampToMaxSpeed(modifier);
+    }
+
+    /**
+     * Limits the conveyed speed to Create's max rotation speed (256 RPM by
+     * default) instead of letting the next block break from overspeed.
+     */
+    private float clampToMaxSpeed(float modifier) {
+        float inputSpeed = Math.abs(getTheoreticalSpeed());
+        float maxSpeed = getMaxRotationSpeed();
+        if (inputSpeed == 0.0F || inputSpeed * Math.abs(modifier) <= maxSpeed) {
+            return modifier;
+        }
+
+        float clamped = Math.copySign(maxSpeed / inputSpeed, modifier);
+        // Create compares with ">", so stay at or just below the limit.
+        while (Math.abs(inputSpeed * clamped) > maxSpeed) {
+            clamped = Math.nextAfter(clamped, 0.0D);
+        }
+        return clamped;
+    }
+
+    private static float getMaxRotationSpeed() {
+        try {
+            return AllConfigs.server().kinetics.maxRotationSpeed.get();
+        } catch (RuntimeException | Error notLoaded) {
+            return 256.0F;
+        }
+    }
+
+    private static float clampSpeed(float speed) {
+        float maxSpeed = getMaxRotationSpeed();
+        return Math.max(-maxSpeed, Math.min(maxSpeed, speed));
     }
 
     @Override
@@ -313,16 +346,16 @@ public class CarGearboxSpeedBlockEntity extends SplitShaftBlockEntity {
 
         if (sourceFacing == inputDirection
                 && side == outputDirection) {
-            return getSpeed()
+            return clampSpeed(getSpeed()
                     * modifier
-                    * directionMultiplier;
+                    * directionMultiplier);
         }
 
         if (sourceFacing == outputDirection
                 && side == inputDirection) {
-            return getSpeed()
+            return clampSpeed(getSpeed()
                     / modifier
-                    * directionMultiplier;
+                    * directionMultiplier);
         }
 
         return getSpeed();

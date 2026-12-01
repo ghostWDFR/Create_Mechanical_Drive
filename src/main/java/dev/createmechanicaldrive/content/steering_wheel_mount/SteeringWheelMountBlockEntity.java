@@ -1,5 +1,7 @@
 package dev.createmechanicaldrive.content.steering_wheel_mount;
 
+import net.minecraft.core.HolderLookup;
+import dev.createmechanicaldrive.content.schematic.AssembledSchematicNbt;
 import com.google.common.collect.ImmutableList;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.simibubi.create.api.schematic.requirement.SpecialBlockEntityItemRequirement;
@@ -1254,11 +1256,13 @@ public class SteeringWheelMountBlockEntity extends KineticBlockEntity
         return lastStressApplied;
     }
 
+    /** Schematicannon: print with its contents, charged by the block's requirements. */
     @Override
-    public ItemRequirement getRequiredItems(BlockState state) {
-        return getWheel().isEmpty()
-                ? super.getRequiredItems(state)
-                : new ItemRequirement(ItemUseType.CONSUME, getWheel());
+    public void writeSafe(CompoundTag tag, HolderLookup.Provider registries) {
+        super.writeSafe(tag, registries);
+        CompoundTag full = new CompoundTag();
+        write(full, registries, false);
+        AssembledSchematicNbt.copyAssembled(full, tag);
     }
 
     @Override

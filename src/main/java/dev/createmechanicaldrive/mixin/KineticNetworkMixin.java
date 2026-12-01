@@ -8,7 +8,7 @@ import dev.createmechanicaldrive.content.worm_gears.WormGearRegularBlockEntity;
 import dev.createmechanicaldrive.content.worm_gears.WormGearRegularKinetics;
 import dev.createmechanicaldrive.content.worm_gears.WormGearSmallBlockEntity;
 import dev.createmechanicaldrive.content.worm_gears.WormGearSmallKinetics;
-import dev.createmechanicaldrive.content.stirling_engine.StirlingEngineFlywheelBlockEntity;
+import dev.createmechanicaldrive.content.stirling_engine.FlywheelSupport;
 import dev.createmechanicaldrive.content.stirling_engine.StirlingEngineFlywheelKinetics;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -130,8 +130,9 @@ public class KineticNetworkMixin {
             CallbackInfo ci
     ) {
         if (
-                blockEntity
-                        instanceof StirlingEngineFlywheelBlockEntity
+                FlywheelSupport.isFlywheel(
+                        blockEntity
+                )
         ) {
             createMechanicalDrive$hasLoadedFlywheel =
                     true;
@@ -225,12 +226,12 @@ public class KineticNetworkMixin {
                 continue;
             }
 
-            if (!(
-                    member
-                            instanceof StirlingEngineFlywheelBlockEntity flywheel
-            )) {
+            if (!FlywheelSupport.isFlywheel(member)) {
                 continue;
             }
+
+            KineticBlockEntity flywheel =
+                    member;
 
             if (
                     counted.contains(
@@ -240,7 +241,7 @@ public class KineticNetworkMixin {
                 continue;
             }
 
-            java.util.List<StirlingEngineFlywheelBlockEntity> group =
+            StirlingEngineFlywheelKinetics.ShaftFlywheels shaft =
                     StirlingEngineFlywheelKinetics
                             .getFlywheelsOnShaft(
                                     flywheel
@@ -250,8 +251,8 @@ public class KineticNetworkMixin {
                     0.0F;
 
             for (
-                    StirlingEngineFlywheelBlockEntity groupedFlywheel
-                    : group
+                    KineticBlockEntity groupedFlywheel
+                    : shaft.flywheels()
             ) {
                 counted.add(
                         groupedFlywheel.getBlockPos()
@@ -261,10 +262,15 @@ public class KineticNetworkMixin {
                         members.containsKey(
                                 groupedFlywheel
                         )
+                        && FlywheelSupport.countsOnShaft(
+                                groupedFlywheel,
+                                shaft.hasStirlingCrankshaft()
+                        )
                 ) {
                     totalEfficiency +=
-                            groupedFlywheel
-                                    .getEfficiency();
+                            FlywheelSupport.getEfficiency(
+                                    groupedFlywheel
+                            );
                 }
             }
 
@@ -297,12 +303,12 @@ public class KineticNetworkMixin {
                 continue;
             }
 
-            if (!(
-                    member
-                            instanceof StirlingEngineFlywheelBlockEntity flywheel
-            )) {
+            if (!FlywheelSupport.isFlywheel(member)) {
                 continue;
             }
+
+            KineticBlockEntity flywheel =
+                    member;
 
             if (
                     counted.contains(
@@ -312,7 +318,7 @@ public class KineticNetworkMixin {
                 continue;
             }
 
-            java.util.List<StirlingEngineFlywheelBlockEntity> group =
+            StirlingEngineFlywheelKinetics.ShaftFlywheels shaft =
                     StirlingEngineFlywheelKinetics
                             .getFlywheelsOnShaft(
                                     flywheel
@@ -322,8 +328,8 @@ public class KineticNetworkMixin {
                     0.0F;
 
             for (
-                    StirlingEngineFlywheelBlockEntity groupedFlywheel
-                    : group
+                    KineticBlockEntity groupedFlywheel
+                    : shaft.flywheels()
             ) {
                 counted.add(
                         groupedFlywheel.getBlockPos()
@@ -333,10 +339,15 @@ public class KineticNetworkMixin {
                         members.containsKey(
                                 groupedFlywheel
                         )
+                        && FlywheelSupport.countsOnShaft(
+                                groupedFlywheel,
+                                shaft.hasStirlingCrankshaft()
+                        )
                 ) {
                     totalEfficiency +=
-                            groupedFlywheel
-                                    .getEfficiency();
+                            FlywheelSupport.getEfficiency(
+                                    groupedFlywheel
+                            );
                 }
             }
 
@@ -376,8 +387,9 @@ public class KineticNetworkMixin {
                 : members.keySet()
         ) {
             if (
-                    member
-                            instanceof StirlingEngineFlywheelBlockEntity
+                    FlywheelSupport.isFlywheel(
+                            member
+                    )
             ) {
                 hasFlywheel =
                         true;

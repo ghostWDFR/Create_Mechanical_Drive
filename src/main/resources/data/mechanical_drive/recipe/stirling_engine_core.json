@@ -1,0 +1,35 @@
+{
+  "type": "create:mechanical_crafting",
+  "accept_mirrored": false,
+  "pattern": [
+    "BBPBB",
+    "BCICB",
+    "SCGCS",
+    "BCICB",
+    "BBBBB"
+  ],
+  "key": {
+    "B": {
+      "item": "create:brass_sheet"
+    },
+    "P": {
+      "item": "minecraft:piston"
+    },
+    "C": {
+      "item": "create:copper_sheet"
+    },
+    "I": {
+      "item": "create:iron_sheet"
+    },
+    "S": {
+      "item": "create:shaft"
+    },
+    "G": {
+      "item": "create:large_cogwheel"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:stirling_engine_core",
+    "count": 1
+  }
+}

@@ -14,26 +14,10 @@ public class StirlingEngineFlywheelBlockEntity
         extends KineticBlockEntity {
 
     public static final float MINIMUM_RPM =
-            64.0F;
+            FlywheelInertia.MINIMUM_RPM;
 
-    private static final float DRIVE_ACCELERATION =
-            0.6F;
-
-    private static final float COAST_DECELERATION =
-            0.35F;
-
-    private static final float ACCELERATION_RESPONSE =
-            0.03F;
-
-    private static final String FLYWHEEL_SPEED_TAG =
-            "FlywheelSpeed";
-
-    private static final String FLYWHEEL_ACCELERATION_TAG =
-            "FlywheelAcceleration";
-
-    private float flywheelSpeed;
-
-    private float flywheelAcceleration;
+    private final FlywheelInertia inertia =
+            new FlywheelInertia();
 
     private float clientAngle;
 
@@ -58,84 +42,9 @@ public class StirlingEngineFlywheelBlockEntity
     public void tick() {
         super.tick();
 
-        float targetSpeed =
-                getSpeed();
-
-        float difference =
-                targetSpeed
-                        - flywheelSpeed;
-
-        float desiredAcceleration;
-
-        if (
-                Math.abs(difference) < 0.001F
-        ) {
-            desiredAcceleration =
-                    0.0F;
-        } else if (
-                Math.abs(targetSpeed) < 0.001F
-        ) {
-            desiredAcceleration =
-                    -Math.signum(flywheelSpeed)
-                            * COAST_DECELERATION;
-
-            if (
-                    Math.signum(flywheelAcceleration)
-                            == Math.signum(flywheelSpeed)
-            ) {
-                flywheelAcceleration =
-                        0.0F;
-            }
-        } else {
-            desiredAcceleration =
-                    Math.signum(difference)
-                            * DRIVE_ACCELERATION;
-        }
-
-        flywheelAcceleration =
-                Mth.approach(
-                        flywheelAcceleration,
-                        desiredAcceleration,
-                        ACCELERATION_RESPONSE
-                );
-
-        float nextSpeed =
-                flywheelSpeed
-                        + flywheelAcceleration;
-
-        if (
-                difference > 0.0F
-                        && nextSpeed > targetSpeed
-        ) {
-            nextSpeed =
-                    targetSpeed;
-
-            flywheelAcceleration =
-                    0.0F;
-        } else if (
-                difference < 0.0F
-                        && nextSpeed < targetSpeed
-        ) {
-            nextSpeed =
-                    targetSpeed;
-
-            flywheelAcceleration =
-                    0.0F;
-        }
-
-        flywheelSpeed =
-                nextSpeed;
-
-        if (
-                Math.abs(targetSpeed) < 0.001F
-                        && Math.abs(flywheelSpeed) < 0.01F
-        ) {
-            flywheelSpeed =
-                    0.0F;
-
-            flywheelAcceleration =
-                    0.0F;
-        }
+        inertia.tick(
+                getSpeed()
+        );
 
         if (
                 level != null
@@ -147,7 +56,7 @@ public class StirlingEngineFlywheelBlockEntity
             clientAngle +=
                     KineticBlockEntity
                             .convertToAngular(
-                                    flywheelSpeed
+                                    inertia.getSpeed()
                             );
 
             clientAngle =
@@ -201,36 +110,8 @@ public class StirlingEngineFlywheelBlockEntity
     }
 
     public float getEfficiency() {
-        float shaftSpeed =
-                Math.abs(
-                        getSpeed()
-                );
-
-        float outerSpeed =
-                Math.abs(
-                        flywheelSpeed
-                );
-
-        if (
-                shaftSpeed < MINIMUM_RPM
-                        || outerSpeed < MINIMUM_RPM
-        ) {
-            return 0.0F;
-        }
-
-        if (
-                shaftSpeed <= MINIMUM_RPM
-        ) {
-            return outerSpeed >= shaftSpeed
-                    ? 1.0F
-                    : 0.0F;
-        }
-
-        return Mth.clamp(
-                (outerSpeed - MINIMUM_RPM)
-                        / (shaftSpeed - MINIMUM_RPM),
-                0.0F,
-                1.0F
+        return inertia.getEfficiency(
+                getSpeed()
         );
     }
 
@@ -295,14 +176,8 @@ public class StirlingEngineFlywheelBlockEntity
                 clientPacket
         );
 
-        tag.putFloat(
-                FLYWHEEL_SPEED_TAG,
-                flywheelSpeed
-        );
-
-        tag.putFloat(
-                FLYWHEEL_ACCELERATION_TAG,
-                flywheelAcceleration
+        inertia.write(
+                tag
         );
     }
 
@@ -318,14 +193,8 @@ public class StirlingEngineFlywheelBlockEntity
                 clientPacket
         );
 
-        flywheelSpeed =
-                tag.getFloat(
-                        FLYWHEEL_SPEED_TAG
-                );
-
-        flywheelAcceleration =
-                tag.getFloat(
-                        FLYWHEEL_ACCELERATION_TAG
-                );
+        inertia.read(
+                tag
+        );
     }
 }

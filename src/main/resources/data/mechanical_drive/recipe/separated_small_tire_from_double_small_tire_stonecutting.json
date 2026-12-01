@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:stonecutting",
+  "ingredient": {
+    "item": "mechanical_drive:double_small_tire"
+  },
+  "result": {
+    "id": "mechanical_drive:separated_small_tire",
+    "count": 2
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " I ",
+    "IBI",
+    " I "
+  ],
+  "key": {
+    "I": {
+      "item": "create:iron_sheet"
+    },
+    "B": {
+      "item": "mechanical_drive:bearing_element"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:tank_wheel_base",
+    "count": 1
+  }
+}

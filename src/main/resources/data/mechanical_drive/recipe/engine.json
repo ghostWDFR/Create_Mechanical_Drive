@@ -1,0 +1,38 @@
+{
+  "type": "create:mechanical_crafting",
+  "accept_mirrored": false,
+  "pattern": [
+    " ABA ",
+    " BCB ",
+    "DBEBD",
+    "DBFBD",
+    " AGA "
+  ],
+  "key": {
+    "A": {
+      "item": "create:copper_sheet"
+    },
+    "B": {
+      "item": "create:brass_sheet"
+    },
+    "C": {
+      "item": "create:iron_sheet"
+    },
+    "D": {
+      "item": "minecraft:iron_ingot"
+    },
+    "E": {
+      "item": "simulated:engine_assembly"
+    },
+    "F": {
+      "item": "minecraft:blast_furnace"
+    },
+    "G": {
+      "item": "create:andesite_casing"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:engine",
+    "count": 1
+  }
+}

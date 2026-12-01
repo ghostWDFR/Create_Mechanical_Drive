@@ -1,7 +1,10 @@
 package dev.createmechanicaldrive.content.cardan_shaft;
 
+import com.simibubi.create.api.schematic.requirement.SpecialBlockItemRequirement;
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
 import com.simibubi.create.content.kinetics.base.DirectionalKineticBlock;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement.ItemUseType;
 import com.simibubi.create.foundation.block.IBE;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import dev.createmechanicaldrive.content.mechanical_jack.MechanicalJackPhysics;
@@ -19,6 +22,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
@@ -29,13 +33,14 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 
 public class CardanJointBlock
         extends DirectionalKineticBlock
         implements IBE<CardanJointBlockEntity>, IWrenchable,
-        BlockSubLevelAssemblyListener {
+        BlockSubLevelAssemblyListener, SpecialBlockItemRequirement {
     private static final VoxelShape SHAPE_UP =
             makeShape(
                     4.0D,
@@ -336,8 +341,12 @@ public class CardanJointBlock
 
         if (level.getBlockEntity(pos)
                 instanceof CardanJointBlockEntity joint) {
+            // A printed end still awaiting its partner returns the item
+            // only from the controller side (the side that was charged).
             boolean collectShaft =
-                    joint.hasLink()
+                    joint.isPrintPending()
+                            ? joint.isController()
+                            : joint.hasLink()
                             && !joint.isPending();
 
             joint.destroyLink(
@@ -387,6 +396,31 @@ public class CardanJointBlock
                     oldPos
             );
         }
+    }
+
+    /**
+     * A cardan shaft item is one link (two joints). The Schematicannon charges
+     * it once, on the controller end of a printable link; the other end and
+     * unlinked joints are free, like the second click of the player flow.
+     */
+    @Override
+    public ItemRequirement getRequiredItems(
+            BlockState state,
+            @Nullable BlockEntity blockEntity
+    ) {
+        if (!(blockEntity instanceof CardanJointBlockEntity joint)
+                || !joint.isPrintCostController()) {
+            return ItemRequirement.NONE;
+        }
+
+        return new ItemRequirement(
+                ItemUseType.CONSUME,
+                new ItemStack(
+                        CreateMechanicalDrive
+                                .CARDAN_SHAFT_ITEM
+                                .get()
+                )
+        );
     }
 
     @Override

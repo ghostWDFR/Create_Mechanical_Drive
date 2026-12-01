@@ -1,7 +1,11 @@
 package dev.createmechanicaldrive.content.suspension_strut;
 
+import com.simibubi.create.api.contraption.transformable.TransformableBlockEntity;
+import com.simibubi.create.content.contraptions.StructureTransform;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import dev.createmechanicaldrive.compat.SableSubLevelHelper;
+import dev.createmechanicaldrive.content.schematic.PrintedLinks;
+import dev.createmechanicaldrive.network.PlaceSuspensionStrutPayload;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.physics.force.ForceTotal;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
@@ -9,6 +13,7 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.JOMLConversion;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
+import dev.simulated_team.simulated.content.blocks.spring.SpringBlock;
 import dev.simulated_team.simulated.content.blocks.spring.SpringBlockEntity;
 import dev.simulated_team.simulated.util.SimLevelUtil;
 import net.minecraft.core.BlockPos;
@@ -21,6 +26,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -32,7 +38,8 @@ import org.joml.Vector3d;
 import java.util.Objects;
 import java.util.UUID;
 
-public class SuspensionStrutBlockEntity extends SpringBlockEntity {
+public class SuspensionStrutBlockEntity extends SpringBlockEntity
+        implements TransformableBlockEntity {
     public static final double MIN_LENGTH = 1.0D;
     public static final double MAX_LENGTH = 5.0D;
 
@@ -58,6 +65,14 @@ public class SuspensionStrutBlockEntity extends SpringBlockEntity {
     private static final String TAG_ROTATION_Z = "RotationZ";
     private static final String TAG_ROTATION_W = "RotationW";
     private static final String TAG_INSTALLATION_LENGTH = "RestLength";
+    private static final String TAG_CONTROLLER = "Controller";
+    private static final String TAG_DESIRED_LENGTH = "DesiredLength";
+    private static final String TAG_PRINT_PENDING = "PrintPending";
+    private static final String TAG_PRINT_COMPACT = "PrintCompact";
+    private static final String TAG_PRINT_PARTNER_OFFSET = "PrintPartnerOffset";
+    private static final String TAG_PRINT_SAME_FRAME = "PrintSameFrame";
+    private static final String TAG_PRINT_INSTALLATION_LENGTH =
+            "PrintInstallationLength";
     private static final int PENDING_LIFETIME_TICKS = 20 * 30;
     private static final double MAX_BEND_ANGLE_COS =
             Math.cos(Math.toRadians(80.0D));
@@ -102,6 +117,19 @@ public class SuspensionStrutBlockEntity extends SpringBlockEntity {
             new Quaterniond();
     private double installationLength = MIN_LENGTH;
     private boolean hasInstallationPose;
+    // Schematic printing: a printed joint waits for its other end (or its
+    // compact support) without any link, physics or orphan checks.
+    private boolean printPending;
+    private boolean printCompact;
+    @Nullable
+    private BlockPos printPartnerPos;
+    private int printCheckTicks;
+    private boolean printRefundClaimed;
+    // Saved relative link data of a live strut, read back by the virtual
+    // schematic copy (whose absolute partner position is meaningless).
+    @Nullable
+    private BlockPos savedPrintPartnerOffset;
+    private boolean savedPrintSameFrame;
     private final ForceTotal ownForces = new ForceTotal();
     private final ForceTotal partnerForces = new ForceTotal();
 
@@ -117,6 +145,20 @@ public class SuspensionStrutBlockEntity extends SpringBlockEntity {
     public void tick() {
         refreshAdjacentCompactSupportBinding();
         refreshCompactSupportShapeRegistration();
+
+        if (printPending) {
+            // Returning before super.tick() also keeps the parent from
+            // destroying this partnerless joint as an orphan.
+            if (level instanceof ServerLevel serverLevel
+                    && !isRemoved()
+                    && isController()
+                    && ++printCheckTicks
+                    >= PrintedLinks.PARTNER_CHECK_INTERVAL) {
+                printCheckTicks = 0;
+                tryCompletePrintedLink(serverLevel);
+            }
+            return;
+        }
 
         if (pending) {
             if (level != null
@@ -1093,15 +1135,143 @@ public class SuspensionStrutBlockEntity extends SpringBlockEntity {
     ) {
         super.write(tag, registries, clientPacket);
         writeStrutData(tag);
+        writePrintData(tag, clientPacket);
     }
 
+    /**
+     * Schematic data. Only a link whose ends share a frame is printed, and
+     * then without any absolute position: the printed joint starts
+     * print-pending and links itself once its other end exists.
+     */
     @Override
     public void writeSafe(
             CompoundTag tag,
             HolderLookup.Provider registries
     ) {
         super.writeSafe(tag, registries);
-        writeStrutData(tag);
+        if (!isPrintableLink()) {
+            return;
+        }
+
+        boolean compact = printPending ? printCompact : compactLink;
+        tag.putBoolean(TAG_PRINT_PENDING, true);
+        tag.putBoolean(TAG_CONTROLLER, compact || isController());
+        if (compact) {
+            tag.putBoolean(TAG_PRINT_COMPACT, true);
+        } else {
+            tag.putLong(
+                    TAG_PRINT_PARTNER_OFFSET,
+                    PrintedLinks.toOffset(worldPosition, printablePartnerPos())
+            );
+        }
+        tag.putDouble(TAG_DESIRED_LENGTH, settings.length());
+        tag.put(TAG_SETTINGS, settings.write());
+        if (!compact) {
+            tag.putDouble(TAG_PRINT_INSTALLATION_LENGTH, installationLength);
+        }
+    }
+
+    private void writePrintData(CompoundTag tag, boolean clientPacket) {
+        if (printPending) {
+            tag.putBoolean(TAG_PRINT_PENDING, true);
+            if (printCompact) {
+                tag.putBoolean(TAG_PRINT_COMPACT, true);
+            } else if (printPartnerPos != null) {
+                tag.putLong(
+                        TAG_PRINT_PARTNER_OFFSET,
+                        PrintedLinks.toOffset(worldPosition, printPartnerPos)
+                );
+            }
+            tag.putDouble(TAG_PRINT_INSTALLATION_LENGTH, installationLength);
+            return;
+        }
+        if (clientPacket) {
+            return;
+        }
+
+        // Computed from the in-memory partner, never from the written Goal:
+        // a Sable schematic SAVE context rewrites Goal to schematic space.
+        BlockPos partnerOffset = printPartnerOffset();
+        if (partnerOffset != null) {
+            tag.putLong(TAG_PRINT_PARTNER_OFFSET, partnerOffset.asLong());
+        }
+        if (isPrintSameFrame()) {
+            tag.putBoolean(TAG_PRINT_SAME_FRAME, true);
+        }
+    }
+
+    /** Partner offset of a normal link: live in the world, saved otherwise. */
+    @Nullable
+    private BlockPos printPartnerOffset() {
+        if (pending || compactLink || partnerPos == null) {
+            return null;
+        }
+        if (PrintedLinks.isLiveInWorld(this)) {
+            return BlockPos.of(PrintedLinks.toOffset(worldPosition, partnerPos));
+        }
+        return savedPrintPartnerOffset;
+    }
+
+    /**
+     * Whether both ends share a frame. Only a real server level can answer
+     * that; a virtual schematic copy uses the value saved at export.
+     */
+    private boolean isPrintSameFrame() {
+        if (pending || !hasLink()) {
+            return false;
+        }
+        if (!PrintedLinks.isLiveInWorld(this)) {
+            return savedPrintSameFrame;
+        }
+
+        UUID ownSubLevel = SableSubLevelHelper.getSubLevelId(
+                level,
+                worldPosition
+        );
+        if (!compactLink) {
+            return PrintedLinks.sameFrame(ownSubLevel, getPartnerSubLevelID());
+        }
+        BlockPos supportPos = compactPartnerSupportPos();
+        return supportPos.equals(worldPosition.relative(
+                compactPartnerFacing.getOpposite()
+        )) && PrintedLinks.sameFrame(
+                ownSubLevel,
+                SableSubLevelHelper.getSubLevelId(level, supportPos)
+        );
+    }
+
+    @Nullable
+    private BlockPos printablePartnerPos() {
+        if (printPending) {
+            return printCompact ? null : printPartnerPos;
+        }
+        BlockPos offset = printPartnerOffset();
+        return offset == null ? null : worldPosition.offset(offset);
+    }
+
+    /**
+     * A link the Schematicannon can print: an already print-pending joint,
+     * or a finished link whose ends share a frame.
+     */
+    public boolean isPrintableLink() {
+        if (printPending) {
+            return printCompact || printPartnerPos != null;
+        }
+        if (pending || !hasLink() || !isPrintSameFrame()) {
+            return false;
+        }
+        return compactLink || printablePartnerPos() != null;
+    }
+
+    /** The printed joint that is charged (and refunded) for the strut. */
+    public boolean isPrintCostOwner() {
+        return printPending
+                ? printCompact || isController()
+                : compactLink || isController();
+    }
+
+    public boolean isPrintPending() {
+        return printPending;
     }
 
     private void writeStrutData(CompoundTag tag) {
@@ -1239,6 +1409,98 @@ public class SuspensionStrutBlockEntity extends SpringBlockEntity {
                 }
             }
         }
+
+        readPrintData(tag);
+    }
+
+    private void readPrintData(CompoundTag tag) {
+        printPending = tag.getBoolean(TAG_PRINT_PENDING);
+        printCheckTicks = 0;
+        boolean hasPartnerOffset = tag.contains(
+                TAG_PRINT_PARTNER_OFFSET,
+                Tag.TAG_LONG
+        );
+        if (!printPending) {
+            printCompact = false;
+            printPartnerPos = null;
+            // Live links keep the parent's absolute Goal: Sable assembly
+            // reloads this block entity at its new position before
+            // afterAssemblyMove repairs the pair.
+            savedPrintPartnerOffset = hasPartnerOffset
+                    ? BlockPos.of(tag.getLong(TAG_PRINT_PARTNER_OFFSET))
+                    : null;
+            savedPrintSameFrame = tag.getBoolean(TAG_PRINT_SAME_FRAME);
+            return;
+        }
+
+        printCompact = tag.getBoolean(TAG_PRINT_COMPACT);
+        printPartnerPos = !printCompact && hasPartnerOffset
+                ? PrintedLinks.fromOffset(
+                        worldPosition,
+                        tag.getLong(TAG_PRINT_PARTNER_OFFSET)
+                )
+                : null;
+        savedPrintPartnerOffset = null;
+        savedPrintSameFrame = false;
+
+        partnerPos = null;
+        pending = false;
+        pendingTicks = 0;
+        compactLink = false;
+        compactPartnerSupportPos = null;
+        compactPartnerSubLevel = null;
+        hasCompactPartnerLastWorldCenter = false;
+        hasInstallationPose = false;
+        installationLength = settings.length();
+        if (tag.contains(TAG_PRINT_INSTALLATION_LENGTH, Tag.TAG_ANY_NUMERIC)
+                && Double.isFinite(
+                tag.getDouble(TAG_PRINT_INSTALLATION_LENGTH)
+        )) {
+            installationLength = Mth.clamp(
+                    tag.getDouble(TAG_PRINT_INSTALLATION_LENGTH),
+                    MIN_LENGTH,
+                    MAX_LENGTH
+            );
+        }
+    }
+
+    @Override
+    public void transform(
+            BlockEntity blockEntity,
+            StructureTransform transform
+    ) {
+        if (partnerPos != null) {
+            partnerPos = PrintedLinks.transformPartner(
+                    transform,
+                    worldPosition,
+                    partnerPos
+            );
+        }
+        if (printPartnerPos != null) {
+            printPartnerPos = PrintedLinks.transformPartner(
+                    transform,
+                    worldPosition,
+                    printPartnerPos
+            );
+        }
+        if (savedPrintPartnerOffset != null) {
+            savedPrintPartnerOffset = PrintedLinks.transformOffset(
+                    transform,
+                    savedPrintPartnerOffset
+            );
+        }
+        if (compactPartnerSupportPos != null) {
+            compactPartnerSupportPos = PrintedLinks.transformPartner(
+                    transform,
+                    worldPosition,
+                    compactPartnerSupportPos
+            );
+        }
+        compactPartnerFacing = transform.rotateFacing(
+                transform.mirrorFacing(compactPartnerFacing)
+        );
+        // The installation pose is stored in the endpoints' local frames;
+        // a printed strut captures a fresh one when it completes.
     }
 
     @Override
@@ -1441,6 +1703,14 @@ public class SuspensionStrutBlockEntity extends SpringBlockEntity {
             SuspensionStrutBlockEntity other,
             double restLength
     ) {
+        linkMutual(other, restLength, true);
+    }
+
+    private void linkMutual(
+            SuspensionStrutBlockEntity other,
+            double restLength,
+            boolean resetSettings
+    ) {
         if (level == null || other.level == null) {
             return;
         }
@@ -1450,7 +1720,9 @@ public class SuspensionStrutBlockEntity extends SpringBlockEntity {
         pendingTicks = 0;
         other.pendingTicks = 0;
 
-        settings.reset(Mth.clamp(restLength, MIN_LENGTH, MAX_LENGTH));
+        if (resetSettings) {
+            settings.reset(Mth.clamp(restLength, MIN_LENGTH, MAX_LENGTH));
+        }
         other.settings.copyFrom(settings);
         desiredLength = settings.length();
         other.desiredLength = settings.length();
@@ -1467,6 +1739,10 @@ public class SuspensionStrutBlockEntity extends SpringBlockEntity {
     }
 
     public void createCompactLink(Direction partnerFacing) {
+        linkCompact(partnerFacing, true);
+    }
+
+    private void linkCompact(Direction partnerFacing, boolean resetSettings) {
         if (level == null) {
             return;
         }
@@ -1483,7 +1759,9 @@ public class SuspensionStrutBlockEntity extends SpringBlockEntity {
                 compactPartnerSupportPos()
         );
         captureCompactPartnerWorldCenter();
-        settings.reset(MIN_LENGTH);
+        if (resetSettings) {
+            settings.reset(MIN_LENGTH);
+        }
         desiredLength = settings.length();
         setController(true);
         setPartnerPos(null, null);
@@ -1491,6 +1769,155 @@ public class SuspensionStrutBlockEntity extends SpringBlockEntity {
         refreshCompactSupportShapeRegistration();
         setChanged();
         sendData();
+    }
+
+    private void tryCompletePrintedLink(ServerLevel serverLevel) {
+        BlockState ownState = getBlockState();
+        if (!(ownState.getBlock() instanceof SuspensionStrutBlock)
+                || !ownState.hasProperty(SuspensionStrutBlock.FACING)) {
+            return;
+        }
+        Direction ownFacing = ownState.getValue(SuspensionStrutBlock.FACING);
+        // Only a completed strut needs its supports; until then just wait.
+        if (!SpringBlock.canAttach(
+                serverLevel,
+                worldPosition,
+                ownFacing.getOpposite()
+        )) {
+            return;
+        }
+
+        if (printCompact) {
+            BlockPos supportPos = worldPosition.relative(ownFacing);
+            if (serverLevel.isLoaded(supportPos)
+                    && SableSubLevelHelper.isSameSubLevel(
+                    serverLevel,
+                    worldPosition,
+                    supportPos
+            )
+                    && SpringBlock.canAttach(
+                    serverLevel,
+                    worldPosition,
+                    ownFacing
+            )) {
+                completePrintedCompactLink(ownFacing.getOpposite());
+            }
+            return;
+        }
+
+        BlockPos target = printPartnerPos;
+        if (target == null
+                || !serverLevel.isLoaded(target)
+                || !(serverLevel.getBlockEntity(target)
+                instanceof SuspensionStrutBlockEntity other)
+                || other == this
+                || other.isRemoved()
+                || !other.printPending
+                || other.printCompact
+                || other.isController()
+                || !worldPosition.equals(other.printPartnerPos)) {
+            return;
+        }
+        BlockState otherState = other.getBlockState();
+        if (!(otherState.getBlock() instanceof SuspensionStrutBlock)
+                || !otherState.hasProperty(SuspensionStrutBlock.FACING)) {
+            return;
+        }
+        Direction otherFacing = otherState.getValue(SuspensionStrutBlock.FACING);
+        if (!SpringBlock.canAttach(
+                serverLevel,
+                target,
+                otherFacing.getOpposite()
+        )) {
+            return;
+        }
+
+        if (!SableSubLevelHelper.isSameSubLevel(
+                serverLevel,
+                worldPosition,
+                target
+        )
+                || !PlaceSuspensionStrutPayload.isDistanceValid(
+                serverLevel,
+                worldPosition,
+                ownFacing,
+                target,
+                otherFacing
+        )
+                || !isAngleValid(
+                serverLevel,
+                worldPosition,
+                ownFacing,
+                target,
+                otherFacing
+        )) {
+            cancelPrintedLink(serverLevel, other);
+            return;
+        }
+        completePrintedMutualLink(other);
+    }
+
+    private void completePrintedMutualLink(SuspensionStrutBlockEntity other) {
+        double printedInstallationLength = installationLength;
+        clearPrintPending();
+        other.clearPrintPending();
+        linkMutual(other, settings.length(), false);
+        // Keep the rest length the strut was originally installed with, so
+        // a settings reset behaves like on the exported strut.
+        installationLength = printedInstallationLength;
+        other.installationLength = printedInstallationLength;
+        setChanged();
+        other.setChanged();
+    }
+
+    private void completePrintedCompactLink(Direction partnerFacing) {
+        clearPrintPending();
+        linkCompact(partnerFacing, false);
+    }
+
+    /**
+     * The printed ends cannot form a valid strut (distance or bend). Remove
+     * both joints and refund the single strut the controller was charged.
+     */
+    private void cancelPrintedLink(
+            ServerLevel serverLevel,
+            SuspensionStrutBlockEntity other
+    ) {
+        boolean refund = claimPrintRefund();
+        other.printRefundClaimed = true;
+        other.destroyingStrut = true;
+        serverLevel.destroyBlock(other.getBlockPos(), false);
+        if (refund) {
+            Block.popResource(
+                    serverLevel,
+                    getBlockPos(),
+                    new ItemStack(CreateMechanicalDrive.SUSPENSION_STRUT_ITEM.get())
+            );
+        }
+        destroyingStrut = true;
+        serverLevel.destroyBlock(getBlockPos(), false);
+    }
+
+    private void clearPrintPending() {
+        printPending = false;
+        printCompact = false;
+        printPartnerPos = null;
+        printCheckTicks = 0;
+    }
+
+    /**
+     * Claims the refund of a print-pending strut that never completed. Only
+     * the joint that was charged (the controller) refunds, and only once.
+     */
+    public boolean claimPrintRefund() {
+        if (!printPending
+                || assembling
+                || printRefundClaimed
+                || !isPrintCostOwner()) {
+            return false;
+        }
+        printRefundClaimed = true;
+        return true;
     }
 
     public void afterAssemblyMove(
@@ -1700,6 +2127,24 @@ public class SuspensionStrutBlockEntity extends SpringBlockEntity {
 
     @Override
     public void remove() {
+        if (printPending) {
+            // Never touch the other end of an unfinished printed strut: it
+            // may be unrelated by now, or not printed yet.
+            if (level instanceof ServerLevel serverLevel
+                    && claimPrintRefund()) {
+                Block.popResource(
+                        serverLevel,
+                        getBlockPos(),
+                        new ItemStack(
+                                CreateMechanicalDrive.SUSPENSION_STRUT_ITEM.get()
+                        )
+                );
+            }
+            clearPrintPending();
+            partnerPos = null;
+            return;
+        }
+
         Level currentLevel = level;
         BlockPos otherPos = partnerPos;
         SuspensionStrutBlockEntity other = findPairedSpringForRemoval();

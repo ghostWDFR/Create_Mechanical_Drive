@@ -847,51 +847,6 @@ public class DoubleSteeringWheelMountBlockEntity
         return lastStressApplied;
     }
 
-    @Override
-    public ItemRequirement getRequiredItems(
-            BlockState state
-    ) {
-        List<StackRequirement> requirements =
-                new ArrayList<>();
-
-        ItemStack first =
-                getWheel(
-                        0
-                );
-
-        ItemStack second =
-                getWheel(
-                        1
-                );
-
-        if (!first.isEmpty()) {
-            requirements.add(
-                    new StackRequirement(
-                            first,
-                            ItemUseType.CONSUME
-                    )
-            );
-        }
-
-        if (!second.isEmpty()) {
-            requirements.add(
-                    new StackRequirement(
-                            second,
-                            ItemUseType.CONSUME
-                    )
-            );
-        }
-
-        if (requirements.isEmpty()) {
-            return super.getRequiredItems(
-                    state
-            );
-        }
-
-        return new ItemRequirement(
-                requirements
-        );
-    }
 
     @Override
     public String getClipboardKey() {

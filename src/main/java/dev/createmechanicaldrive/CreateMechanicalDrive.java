@@ -2645,6 +2645,7 @@ public class CreateMechanicalDrive {
             );
 
             registerBlockMovementChecks();
+            dev.createmechanicaldrive.content.schematic.AssembledSchematicNbt.register();
         });
 
         LOGGER.info(
@@ -2675,6 +2676,16 @@ public class CreateMechanicalDrive {
                         && direction != state.getValue(
                                 RigidLinkJointBlock.FACING
                         ).getOpposite()
+                        ? CheckResult.SUCCESS
+                        : CheckResult.PASS
+        );
+
+        // Joints hang on a support block: the Schematicannon prints brittle
+        // blocks last, so their supports already stand when they are placed.
+        BlockMovementChecks.registerBrittleCheck(
+                state -> state.is(CARDAN_JOINT.get())
+                        || state.is(RIGID_LINK_JOINT.get())
+                        || state.is(SUSPENSION_STRUT_JOINT.get())
                         ? CheckResult.SUCCESS
                         : CheckResult.PASS
         );

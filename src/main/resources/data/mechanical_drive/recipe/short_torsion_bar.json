@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "  R",
+    " II",
+    " R "
+  ],
+  "key": {
+    "I": {
+      "item": "create:iron_sheet"
+    },
+    "R": {
+      "item": "mechanical_drive:iron_rod"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:short_torsion_bar",
+    "count": 1
+  }
+}

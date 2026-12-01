@@ -1,5 +1,9 @@
 package dev.createmechanicaldrive.content.tracks.mounts.idler;
 
+import java.util.ArrayList;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
+import dev.createmechanicaldrive.content.schematic.AssembledSchematicNbt;
+import dev.createmechanicaldrive.content.tracks.chain.TrackLocalPos;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import dev.createmechanicaldrive.content.tracks.chain.TrackAssemblyManager;
@@ -30,7 +34,10 @@ public class IdlerMountBlockEntity extends SmartBlockEntity
         implements Clearable, TrackLinkedWheel, BlockEntitySubLevelActor {
     private static final String ATTACHMENT_TAG = "Attachment";
     private static final String AXLE_OFFSET_TAG = "AxleOffset";
-    private static final String TRACK_SPROCKET_TAG = "TrackSprocket";
+    /** Sprocket offset in this mount's own frame, see {@link TrackLocalPos}. */
+    private static final String TRACK_SPROCKET_TAG = "TrackSprocketOffset";
+    /** Absolute sprocket position written by older versions; still read for old worlds. */
+    private static final String LEGACY_TRACK_SPROCKET_TAG = "TrackSprocket";
     private static final double AXLE_OFFSET_STEP = 1.0D / 16.0D;
     private static final double MAX_AXLE_OFFSET = 4.0D / 16.0D;
 
@@ -180,6 +187,23 @@ public class IdlerMountBlockEntity extends SmartBlockEntity
         sendData();
     }
 
+    /** Schematicannon: print with its contents, charged by the block's requirements. */
+    @Override
+    public void writeSafe(CompoundTag tag, HolderLookup.Provider registries) {
+        super.writeSafe(tag, registries);
+        CompoundTag full = new CompoundTag();
+        write(full, registries, false);
+        AssembledSchematicNbt.copyAssembled(full, tag);
+    }
+
+    /** Schematicannon: the installed idler wheel. */
+    @Override
+    public ItemRequirement getRequiredItems(BlockState state) {
+        List<ItemRequirement.StackRequirement> requirements = new ArrayList<>();
+        AssembledSchematicNbt.require(requirements, getAttachment());
+        return super.getRequiredItems(state).union(new ItemRequirement(requirements));
+    }
+
     @Override
     protected void write(
             CompoundTag tag,
@@ -193,7 +217,10 @@ public class IdlerMountBlockEntity extends SmartBlockEntity
         );
         tag.putDouble(AXLE_OFFSET_TAG, axleOffset);
         if (trackSprocket != null) {
-            tag.putLong(TRACK_SPROCKET_TAG, trackSprocket.asLong());
+            tag.putLong(
+                    TRACK_SPROCKET_TAG,
+                    TrackLocalPos.toLocal(worldPosition, getBlockState(), trackSprocket)
+            );
         }
     }
 
@@ -215,9 +242,17 @@ public class IdlerMountBlockEntity extends SmartBlockEntity
                         MAX_AXLE_OFFSET
                 )
                 : 0.0D;
-        trackSprocket = tag.contains(TRACK_SPROCKET_TAG)
-                ? BlockPos.of(tag.getLong(TRACK_SPROCKET_TAG))
-                : null;
+        if (tag.contains(TRACK_SPROCKET_TAG)) {
+            trackSprocket = TrackLocalPos.toWorld(
+                    worldPosition,
+                    getBlockState(),
+                    tag.getLong(TRACK_SPROCKET_TAG)
+            );
+        } else if (tag.contains(LEGACY_TRACK_SPROCKET_TAG)) {
+            trackSprocket = BlockPos.of(tag.getLong(LEGACY_TRACK_SPROCKET_TAG));
+        } else {
+            trackSprocket = null;
+        }
 
         invalidateShapeCache();
 

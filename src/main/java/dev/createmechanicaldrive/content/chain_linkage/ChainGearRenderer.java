@@ -61,7 +61,7 @@ public class ChainGearRenderer
                 packedOverlay
         );
 
-        if (blockEntity.hasChainLoop()) {
+        if (blockEntity.isChainActive()) {
             renderChainSegment(
                     blockEntity,
                     axis,

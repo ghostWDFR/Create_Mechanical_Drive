@@ -1,0 +1,23 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "IRI",
+    "RBR",
+    "IRI"
+  ],
+  "key": {
+    "I": {
+      "item": "create:iron_sheet"
+    },
+    "R": {
+      "item": "mechanical_drive:iron_rod"
+    },
+    "B": {
+      "item": "mechanical_drive:tank_wheel_base"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:tank_idler_wheel",
+    "count": 1
+  }
+}

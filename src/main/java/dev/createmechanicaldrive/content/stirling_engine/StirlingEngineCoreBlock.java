@@ -1,5 +1,8 @@
 package dev.createmechanicaldrive.content.stirling_engine;
 
+import dev.createmechanicaldrive.content.schematic.BlockStateTransforms;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import net.minecraft.core.BlockPos;
@@ -125,5 +128,16 @@ public class StirlingEngineCoreBlock extends Block implements IWrenchable {
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
         builder.add(FACING, AXIS);
+    }
+
+    /** Turns every orientation property (schematics, contraptions, sub-levels). */
+    @Override
+    public BlockState rotate(BlockState state, Rotation rotation) {
+        return BlockStateTransforms.rotate(state, rotation);
+    }
+
+    @Override
+    public BlockState mirror(BlockState state, Mirror mirror) {
+        return BlockStateTransforms.mirror(state, mirror);
     }
 }

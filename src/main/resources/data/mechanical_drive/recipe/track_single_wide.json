@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "INI"
+  ],
+  "key": {
+    "I": {
+      "item": "create:iron_sheet"
+    },
+    "N": {
+      "item": "mechanical_drive:track_single_narrow"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:track_single_wide",
+    "count": 1
+  }
+}

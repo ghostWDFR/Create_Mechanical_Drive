@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "values": [
+    "mechanical_drive:stirling_engine_flywheel",
+    {
+      "id": "create:flywheel",
+      "required": false
+    }
+  ]
+}

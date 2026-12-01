@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "I I",
+    " D ",
+    "I I"
+  ],
+  "key": {
+    "I": {
+      "item": "minecraft:iron_ingot"
+    },
+    "D": {
+      "item": "mechanical_drive:tank_drive_wheel"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:tank_sprocket_wheel",
+    "count": 1
+  }
+}

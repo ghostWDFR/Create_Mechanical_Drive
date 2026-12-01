@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " C ",
+    "CAS",
+    " C "
+  ],
+  "key": {
+    "C": { "item": "create:cogwheel" },
+    "A": { "item": "create:andesite_casing" },
+    "S": { "item": "create:shaft" }
+  },
+  "result": {
+    "id": "mechanical_drive:four_way_shaft_distributor",
+    "count": 1
+  }
+}

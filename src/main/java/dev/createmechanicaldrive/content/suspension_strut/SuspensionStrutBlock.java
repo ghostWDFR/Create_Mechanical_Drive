@@ -1,6 +1,9 @@
 package dev.createmechanicaldrive.content.suspension_strut;
 
+import com.simibubi.create.api.schematic.requirement.SpecialBlockItemRequirement;
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement.ItemUseType;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import dev.simulated_team.simulated.content.blocks.spring.SpringBlock;
 import net.minecraft.core.BlockPos;
@@ -11,11 +14,13 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.loot.LootParams;
@@ -23,10 +28,12 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 
-public class SuspensionStrutBlock extends SpringBlock {
+public class SuspensionStrutBlock extends SpringBlock
+        implements SpecialBlockItemRequirement {
     public SuspensionStrutBlock(Properties properties) {
         super(properties);
     }
@@ -91,7 +98,8 @@ public class SuspensionStrutBlock extends SpringBlock {
             return InteractionResult.SUCCESS;
         }
 
-        boolean collect = strut.hasLink() && !strut.isPending();
+        boolean collect = strut.hasLink() && !strut.isPending()
+                || strut.claimPrintRefund();
         level.destroyBlock(pos, false);
         if (collect && player != null && !player.isCreative()) {
             player.getInventory().placeItemBackInInventory(
@@ -112,6 +120,21 @@ public class SuspensionStrutBlock extends SpringBlock {
             BlockPos pos,
             BlockPos neighbourPos
     ) {
+        if (level.getBlockEntity(pos)
+                instanceof SuspensionStrutBlockEntity printed
+                && printed.isPrintPending()) {
+            // A printed joint may arrive before its supports; canSurvive
+            // tolerates that until the strut completes.
+            return super.updateShape(
+                    state,
+                    direction,
+                    neighbourState,
+                    level,
+                    pos,
+                    neighbourPos
+            );
+        }
+
         Direction primarySupport = state.getValue(FACING).getOpposite();
         boolean lostPrimarySupport = direction == primarySupport
                 && !SpringBlock.canAttach(level, pos, primarySupport);
@@ -151,6 +174,57 @@ public class SuspensionStrutBlock extends SpringBlock {
                 level,
                 pos,
                 neighbourPos
+        );
+    }
+
+    @Override
+    public boolean canSurvive(
+            BlockState state,
+            LevelReader level,
+            BlockPos pos
+    ) {
+        return level.getBlockEntity(pos)
+                instanceof SuspensionStrutBlockEntity strut
+                && strut.isPrintPending()
+                || super.canSurvive(state, level, pos);
+    }
+
+    @Override
+    public BlockState playerWillDestroy(
+            Level level,
+            BlockPos pos,
+            BlockState state,
+            Player player
+    ) {
+        // Creative players get nothing back, as for any other block.
+        if (!level.isClientSide
+                && player.isCreative()
+                && level.getBlockEntity(pos)
+                instanceof SuspensionStrutBlockEntity strut) {
+            strut.claimPrintRefund();
+        }
+        return super.playerWillDestroy(level, pos, state, player);
+    }
+
+    /**
+     * One strut item per printed strut, charged by the controller joint (or
+     * the single compact joint). Joints that cannot be printed are skipped.
+     */
+    @Override
+    public ItemRequirement getRequiredItems(
+            BlockState state,
+            @Nullable BlockEntity blockEntity
+    ) {
+        if (!(blockEntity instanceof SuspensionStrutBlockEntity strut)
+                || !strut.isPrintableLink()) {
+            return ItemRequirement.INVALID;
+        }
+        if (!strut.isPrintCostOwner()) {
+            return ItemRequirement.NONE;
+        }
+        return new ItemRequirement(
+                ItemUseType.CONSUME,
+                new ItemStack(CreateMechanicalDrive.SUSPENSION_STRUT_ITEM.get())
         );
     }
 

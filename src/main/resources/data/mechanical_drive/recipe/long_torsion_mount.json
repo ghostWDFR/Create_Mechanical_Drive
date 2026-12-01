@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "C",
+    "T"
+  ],
+  "key": {
+    "C": {
+      "item": "mechanical_drive:long_torsion_mount_component"
+    },
+    "T": {
+      "item": "mechanical_drive:long_torsion_bar"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:long_torsion_mount",
+    "count": 1
+  }
+}

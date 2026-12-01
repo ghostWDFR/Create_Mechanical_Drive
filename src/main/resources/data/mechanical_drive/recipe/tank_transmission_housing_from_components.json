@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "A",
+    "B"
+  ],
+  "key": {
+    "A": {
+      "item": "mechanical_drive:tank_transmission_housing"
+    },
+    "B": {
+      "item": "mechanical_drive:tank_transmission_frame"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:tank_transmission_housing_assembled",
+    "count": 1
+  }
+}

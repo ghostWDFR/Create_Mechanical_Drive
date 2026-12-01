@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "SSS",
+    "SSB"
+  ],
+  "key": {
+    "S": {
+      "item": "create:brass_sheet"
+    },
+    "B": {
+      "item": "mechanical_drive:bearing_element"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:long_torsion_mount_component",
+    "count": 1
+  }
+}

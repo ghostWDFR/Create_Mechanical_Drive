@@ -1,5 +1,9 @@
 package dev.createmechanicaldrive.content.tracks.mounts.torsion;
 
+import java.util.ArrayList;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
+import dev.createmechanicaldrive.content.schematic.AssembledSchematicNbt;
+import dev.createmechanicaldrive.content.tracks.chain.TrackLocalPos;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import dev.createmechanicaldrive.content.suspension.SuspensionSpringTuning;
@@ -50,7 +54,10 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
         SuspensionSpringTuning, SpringTuningWrenchTarget, TrackLinkedWheel {
     private static final String ATTACHMENT_TAG = "Attachment";
     private static final String SUPPORT_WHEEL_TAG = "SupportWheel";
-    private static final String TRACK_SPROCKET_TAG = "TrackSprocket";
+    /** Sprocket offset in this mount's own frame, see {@link TrackLocalPos}. */
+    private static final String TRACK_SPROCKET_TAG = "TrackSprocketOffset";
+    /** Absolute sprocket position written by older versions; still read for old worlds. */
+    private static final String LEGACY_TRACK_SPROCKET_TAG = "TrackSprocket";
     private static final String BIG_WHEEL_ORDER_TAG = "BigWheelOrderFlipped";
     public static final int ATTACHMENT_SLOT = 0;
     public static final int SUPPORT_WHEEL_SLOT = 1;
@@ -925,6 +932,24 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
         }
     }
 
+    /** Schematicannon: print with its contents, charged by the block's requirements. */
+    @Override
+    public void writeSafe(CompoundTag tag, HolderLookup.Provider registries) {
+        super.writeSafe(tag, registries);
+        CompoundTag full = new CompoundTag();
+        write(full, registries, false);
+        AssembledSchematicNbt.copyAssembled(full, tag);
+    }
+
+    /** Schematicannon: the installed road wheel and support roller. */
+    @Override
+    public ItemRequirement getRequiredItems(BlockState state) {
+        List<ItemRequirement.StackRequirement> requirements = new ArrayList<>();
+        AssembledSchematicNbt.require(requirements, getAttachment());
+        AssembledSchematicNbt.require(requirements, getSupportWheel());
+        return super.getRequiredItems(state).union(new ItemRequirement(requirements));
+    }
+
     @Override
     protected void write(
             CompoundTag tag,
@@ -953,7 +978,10 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
         tag.putDouble(REST_ANGLE_NBT_KEY, suspensionRestAngleDegrees);
         tag.putBoolean(BIG_WHEEL_ORDER_TAG, bigWheelOrderFlipped);
         if (trackSprocket != null) {
-            tag.putLong(TRACK_SPROCKET_TAG, trackSprocket.asLong());
+            tag.putLong(
+                    TRACK_SPROCKET_TAG,
+                    TrackLocalPos.toLocal(worldPosition, getBlockState(), trackSprocket)
+            );
         }
     }
 
@@ -1016,9 +1044,17 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
                 )
                 : DEFAULT_REST_ANGLE_DEGREES;
         bigWheelOrderFlipped = tag.getBoolean(BIG_WHEEL_ORDER_TAG);
-        trackSprocket = tag.contains(TRACK_SPROCKET_TAG)
-                ? BlockPos.of(tag.getLong(TRACK_SPROCKET_TAG))
-                : null;
+        if (tag.contains(TRACK_SPROCKET_TAG)) {
+            trackSprocket = TrackLocalPos.toWorld(
+                    worldPosition,
+                    getBlockState(),
+                    tag.getLong(TRACK_SPROCKET_TAG)
+            );
+        } else if (tag.contains(LEGACY_TRACK_SPROCKET_TAG)) {
+            trackSprocket = BlockPos.of(tag.getLong(LEGACY_TRACK_SPROCKET_TAG));
+        } else {
+            trackSprocket = null;
+        }
         if (clientPacket) {
             invalidateRenderBoundingBox();
         }

@@ -1,6 +1,7 @@
 package dev.createmechanicaldrive.content.stirling_engine;
 
 import com.simibubi.create.content.kinetics.base.IRotate;
+import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -28,25 +29,47 @@ public final class StirlingEngineFlywheelKinetics {
     private StirlingEngineFlywheelKinetics() {
     }
 
-    public static List<StirlingEngineFlywheelBlockEntity>
-    getFlywheelsOnShaft(
-            StirlingEngineFlywheelBlockEntity origin
+    /**
+     * Flywheels on one straight shaft, and whether a Stirling Engine
+     * crankshaft is part of that shaft.
+     */
+    public record ShaftFlywheels(
+            List<KineticBlockEntity> flywheels,
+            boolean hasStirlingCrankshaft
     ) {
-        List<StirlingEngineFlywheelBlockEntity> result =
+    }
+
+    /**
+     * All flywheels on the same straight shaft as {@code origin}, including
+     * origin. Any block accepted by {@link FlywheelSupport} counts.
+     */
+    public static ShaftFlywheels
+    getFlywheelsOnShaft(
+            KineticBlockEntity origin
+    ) {
+        List<KineticBlockEntity> result =
                 new ArrayList<>();
+
+        boolean[] crankshaft =
+                new boolean[1];
 
         Level level =
                 origin.getLevel();
 
-        if (level == null) {
-            result.add(origin);
-            return result;
-        }
-
         result.add(origin);
 
+        if (level == null) {
+            return new ShaftFlywheels(result, false);
+        }
+
+        if (!(origin.getBlockState().getBlock() instanceof IRotate originRotate)) {
+            return new ShaftFlywheels(result, false);
+        }
+
         Direction.Axis axis =
-                origin.getAxis();
+                originRotate.getRotationAxis(
+                        origin.getBlockState()
+                );
 
         collect(
                 level,
@@ -55,7 +78,8 @@ public final class StirlingEngineFlywheelKinetics {
                         Direction.AxisDirection.POSITIVE,
                         axis
                 ),
-                result
+                result,
+                crankshaft
         );
 
         collect(
@@ -65,17 +89,22 @@ public final class StirlingEngineFlywheelKinetics {
                         Direction.AxisDirection.NEGATIVE,
                         axis
                 ),
-                result
+                result,
+                crankshaft
         );
 
-        return result;
+        return new ShaftFlywheels(
+                result,
+                crankshaft[0]
+        );
     }
 
     private static void collect(
             Level level,
             BlockPos origin,
             Direction direction,
-            List<StirlingEngineFlywheelBlockEntity> result
+            List<KineticBlockEntity> result,
+            boolean[] crankshaft
     ) {
         BlockPos pos =
                 origin.relative(
@@ -109,10 +138,20 @@ public final class StirlingEngineFlywheelKinetics {
             }
 
             if (
-                    state.getBlock()
-                            == CreateMechanicalDrive
-                            .STIRLING_ENGINE_FLYWHEEL
-                            .get()
+                    state.is(
+                            CreateMechanicalDrive
+                                    .STIRLING_ENGINE_POWERED_SHAFT
+                                    .get()
+                    )
+            ) {
+                crankshaft[0] =
+                        true;
+            }
+
+            if (
+                    FlywheelSupport.isFlywheel(
+                            state
+                    )
             ) {
                 BlockEntity blockEntity =
                         level.getBlockEntity(
@@ -121,7 +160,7 @@ public final class StirlingEngineFlywheelKinetics {
 
                 if (
                         blockEntity
-                                instanceof StirlingEngineFlywheelBlockEntity flywheel
+                                instanceof KineticBlockEntity flywheel
                 ) {
                     result.add(
                             flywheel

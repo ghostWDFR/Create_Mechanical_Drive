@@ -1,9 +1,13 @@
 package dev.createmechanicaldrive.content.rigid_link;
 
+import com.simibubi.create.api.contraption.transformable.TransformableBlockEntity;
+import com.simibubi.create.content.contraptions.StructureTransform;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import dev.createmechanicaldrive.compat.SableSubLevelHelper;
+import dev.createmechanicaldrive.content.schematic.PrintedLinks;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
 import dev.ryanhcode.sable.api.physics.force.ForceTotal;
@@ -37,7 +41,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 public class RigidLinkJointBlockEntity extends SmartBlockEntity
-        implements BlockEntitySubLevelActor {
+        implements BlockEntitySubLevelActor, TransformableBlockEntity {
     public static final int MAX_LINKS = 2;
     public static final double MIN_LENGTH = 1.0D;
     public static final double MAX_LENGTH = 10.0D;
@@ -68,12 +72,17 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
     private static final String TAG_REST_LENGTH = "RestLength";
     private static final String TAG_CONTROLLER = "Controller";
     private static final String TAG_LINK_TYPE = "LinkType";
+    private static final String TAG_OFFSET = "Offset";
+    private static final String TAG_SAME_FRAME = "SameFrame";
+    private static final String TAG_PRINT_PENDING = "PrintPending";
+    private static final String TAG_PRINTED_LINKS = "PrintedRigidLinks";
 
     private final List<Connection> links = new ArrayList<>(MAX_LINKS);
     private final ForceTotal constraintForces = new ForceTotal();
     private final ForceTotal partnerConstraintForces = new ForceTotal();
     private boolean destroyingLinks;
     private int validationCountdown;
+    private int printedLinkCountdown;
     private boolean ponderRenderOffsetEnabled;
     private Vec3 previousPonderRenderOffset = Vec3.ZERO;
     private Vec3 targetPonderRenderOffset = Vec3.ZERO;
@@ -93,13 +102,32 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
     protected void write(CompoundTag tag, HolderLookup.Provider registries,
                          boolean clientPacket) {
         super.write(tag, registries, clientPacket);
+        refreshPrintData();
         writeLinks(tag);
     }
 
+    /**
+     * Schematic data: only links that can be rebuilt where the schematic is
+     * printed. They are saved relative to this joint and come back as
+     * "awaiting partner" entries (see {@link PrintedLinks}).
+     */
     @Override
     public void writeSafe(CompoundTag tag, HolderLookup.Provider registries) {
         super.writeSafe(tag, registries);
-        writeLinks(tag);
+        refreshPrintData();
+        ListTag list = new ListTag();
+        for (Connection link : links) {
+            if (!isPrintable(link)) {
+                continue;
+            }
+            CompoundTag entry = new CompoundTag();
+            entry.putLong(TAG_OFFSET, link.offset().asLong());
+            entry.putDouble(TAG_REST_LENGTH, link.restLength());
+            entry.putBoolean(TAG_CONTROLLER, link.controller());
+            entry.putString(TAG_LINK_TYPE, link.linkType().serializedName());
+            list.add(entry);
+        }
+        tag.put(TAG_PRINTED_LINKS, list);
     }
 
     private void writeLinks(CompoundTag tag) {
@@ -110,15 +138,51 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
                 entry.putUUID(TAG_LINK_ID, link.id());
             }
             entry.putLong(TAG_POS, link.pos().asLong());
+            entry.putLong(TAG_OFFSET, link.offset().asLong());
             if (link.subLevelId() != null) {
                 entry.putUUID(TAG_SUB_LEVEL, link.subLevelId());
             }
             entry.putDouble(TAG_REST_LENGTH, link.restLength());
             entry.putBoolean(TAG_CONTROLLER, link.controller());
             entry.putString(TAG_LINK_TYPE, link.linkType().serializedName());
+            entry.putBoolean(TAG_SAME_FRAME, link.sameFrame());
+            if (link.printPending()) {
+                entry.putBoolean(TAG_PRINT_PENDING, true);
+            }
             list.add(entry);
         }
         tag.put(TAG_LINKS, list);
+    }
+
+    /**
+     * Updates the relative offset and the "both ends in the same frame" flag of
+     * live links from their absolute position. Only done in a real server
+     * level: in the Schematicannon's virtual level the absolute positions are
+     * those of the original build and Sable sub-levels do not exist, so there
+     * the values saved at export time are kept.
+     */
+    private void refreshPrintData() {
+        if (!PrintedLinks.isLiveInWorld(this)) {
+            return;
+        }
+        UUID ownSubLevel = SableSubLevelHelper.getSubLevelId(level, worldPosition);
+        for (int index = 0; index < links.size(); index++) {
+            Connection link = links.get(index);
+            if (link.printPending()) {
+                continue;
+            }
+            Connection refreshed = link.withPrintData(
+                    link.pos().subtract(worldPosition),
+                    PrintedLinks.sameFrame(ownSubLevel, link.subLevelId()));
+            if (!refreshed.equals(link)) {
+                links.set(index, refreshed);
+            }
+        }
+    }
+
+    /** Links rebuilt by the Schematicannon (and charged for by the controller). */
+    private static boolean isPrintable(Connection link) {
+        return link.printPending() || link.sameFrame();
     }
 
     @Override
@@ -129,18 +193,93 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
         ListTag list = tag.getList(TAG_LINKS, Tag.TAG_COMPOUND);
         for (int index = 0; index < list.size() && links.size() < MAX_LINKS; index++) {
             CompoundTag entry = list.getCompound(index);
-            if (!entry.contains(TAG_POS)) {
+            boolean printPending = entry.getBoolean(TAG_PRINT_PENDING);
+            // Live links keep the absolute position: Sable assembly copies the
+            // data to the moved joint and rebinds the endpoints afterwards.
+            // Awaiting links only exist relative to this joint.
+            BlockPos pos;
+            if (entry.contains(TAG_POS) && !printPending) {
+                pos = BlockPos.of(entry.getLong(TAG_POS));
+            } else if (entry.contains(TAG_OFFSET)) {
+                pos = PrintedLinks.fromOffset(worldPosition, entry.getLong(TAG_OFFSET));
+            } else {
                 continue;
             }
+            BlockPos offset = entry.contains(TAG_OFFSET)
+                    ? BlockPos.of(entry.getLong(TAG_OFFSET))
+                    : pos.subtract(worldPosition);
             links.add(new Connection(
-                    entry.hasUUID(TAG_LINK_ID) ? entry.getUUID(TAG_LINK_ID) : null,
-                    BlockPos.of(entry.getLong(TAG_POS)),
-                    entry.hasUUID(TAG_SUB_LEVEL) ? entry.getUUID(TAG_SUB_LEVEL) : null,
+                    printPending || !entry.hasUUID(TAG_LINK_ID)
+                            ? null : entry.getUUID(TAG_LINK_ID),
+                    pos,
+                    printPending || !entry.hasUUID(TAG_SUB_LEVEL)
+                            ? null : entry.getUUID(TAG_SUB_LEVEL),
                     sanitizeRestLength(entry.getDouble(TAG_REST_LENGTH)),
                     entry.getBoolean(TAG_CONTROLLER),
-                    LinkType.fromSerializedName(entry.getString(TAG_LINK_TYPE))
+                    LinkType.fromSerializedName(entry.getString(TAG_LINK_TYPE)),
+                    offset,
+                    entry.getBoolean(TAG_SAME_FRAME),
+                    printPending
             ));
         }
+
+        ListTag printed = tag.getList(TAG_PRINTED_LINKS, Tag.TAG_COMPOUND);
+        for (int index = 0; index < printed.size() && links.size() < MAX_LINKS; index++) {
+            CompoundTag entry = printed.getCompound(index);
+            if (!entry.contains(TAG_OFFSET)) {
+                continue;
+            }
+            long offset = entry.getLong(TAG_OFFSET);
+            links.add(new Connection(
+                    null,
+                    PrintedLinks.fromOffset(worldPosition, offset),
+                    null,
+                    sanitizeRestLength(entry.getDouble(TAG_REST_LENGTH)),
+                    entry.getBoolean(TAG_CONTROLLER),
+                    LinkType.fromSerializedName(entry.getString(TAG_LINK_TYPE)),
+                    BlockPos.of(offset),
+                    true,
+                    true
+            ));
+        }
+    }
+
+    /**
+     * Rotates/mirrors the links of a joint placed from a schematic. The stored
+     * offset is the one from export time, so it is transformed directly; the
+     * absolute position follows it.
+     */
+    @Override
+    public void transform(BlockEntity blockEntity, StructureTransform transform) {
+        for (int index = 0; index < links.size(); index++) {
+            Connection link = links.get(index);
+            BlockPos partner = PrintedLinks.transformPartner(
+                    transform, worldPosition, worldPosition.offset(link.offset()));
+            links.set(index, link.withRelativeEndpoint(
+                    partner, partner.subtract(worldPosition)));
+        }
+    }
+
+    @Override
+    public ItemRequirement getRequiredItems(BlockState state) {
+        List<ItemRequirement.StackRequirement> requirements = new ArrayList<>();
+        for (Connection link : links) {
+            if (link.controller() && isPrintable(link)) {
+                requirements.add(new ItemRequirement.StackRequirement(
+                        linkItem(link.linkType()),
+                        ItemRequirement.ItemUseType.CONSUME
+                ));
+            }
+        }
+        return super.getRequiredItems(state).union(new ItemRequirement(requirements));
+    }
+
+    private static ItemStack linkItem(LinkType linkType) {
+        return new ItemStack(
+                linkType == LinkType.LIMITED
+                        ? CreateMechanicalDrive.RIGID_LINK_LIMITED_ITEM.get()
+                        : CreateMechanicalDrive.RIGID_LINK_ITEM.get()
+        );
     }
 
     @Override
@@ -150,12 +289,16 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
         if (level == null || level.isClientSide || links.isEmpty()) {
             return;
         }
+        tickPrintedLinks();
         if (validationCountdown-- > 0) {
             return;
         }
         validationCountdown = 4;
 
         for (Connection link : List.copyOf(links)) {
+            if (link.printPending() || !links.contains(link)) {
+                continue;
+            }
             RigidLinkJointBlockEntity other = resolve(link);
             if (other == null) {
                 UUID ownSubLevel =
@@ -191,6 +334,87 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
         }
     }
 
+    /**
+     * Completes links placed by a Schematicannon. Only the controller end
+     * looks for its partner; anything that is not the matching awaiting
+     * partner joint is left alone and checked again later.
+     */
+    private void tickPrintedLinks() {
+        if (printedLinkCountdown-- > 0) {
+            return;
+        }
+        printedLinkCountdown = PrintedLinks.PARTNER_CHECK_INTERVAL - 1;
+
+        for (Connection link : List.copyOf(links)) {
+            if (link.printPending() && link.controller() && links.contains(link)) {
+                tryCompletePrintedLink(link);
+            }
+        }
+    }
+
+    private void tryCompletePrintedLink(Connection link) {
+        if (level == null || !level.isLoaded(link.pos())
+                || !(level.getBlockEntity(link.pos())
+                instanceof RigidLinkJointBlockEntity other)
+                || other == this) {
+            return;
+        }
+        Connection partnerLink = other.findAwaitingPartnerLink(this, link);
+        if (partnerLink == null) {
+            return;
+        }
+
+        if (!isPrintedGeometryValid(other, link)) {
+            removeLocalConnection(link);
+            other.removeLocalConnection(partnerLink);
+            dropLinkItem(link.linkType());
+            return;
+        }
+
+        UUID linkId = UUID.randomUUID();
+        UUID ownSubLevel = SableSubLevelHelper.getSubLevelId(level, worldPosition);
+        UUID otherSubLevel = SableSubLevelHelper.getSubLevelId(level, other.worldPosition);
+        boolean sameFrame = PrintedLinks.sameFrame(ownSubLevel, otherSubLevel);
+        links.set(links.indexOf(link), new Connection(linkId, link.pos(),
+                otherSubLevel, link.restLength(), true, link.linkType(),
+                link.pos().subtract(worldPosition), sameFrame, false));
+        other.links.set(other.links.indexOf(partnerLink), new Connection(linkId,
+                partnerLink.pos(), ownSubLevel, partnerLink.restLength(), false,
+                partnerLink.linkType(), partnerLink.pos().subtract(other.worldPosition),
+                sameFrame, false));
+        syncLinkState();
+        other.syncLinkState();
+    }
+
+    /** The awaiting, non-controller end of a printed link coming from {@code controller}. */
+    @Nullable
+    private Connection findAwaitingPartnerLink(RigidLinkJointBlockEntity controller,
+                                               Connection controllerLink) {
+        return links.stream().filter(link -> link.printPending()
+                        && !link.controller()
+                        && link.linkType() == controllerLink.linkType()
+                        && link.pos().equals(controller.worldPosition))
+                .findFirst().orElse(null);
+    }
+
+    /** Same checks as {@link #createMutualLink}, keeping the printed rest length. */
+    private boolean isPrintedGeometryValid(RigidLinkJointBlockEntity other,
+                                           Connection link) {
+        double length = worldCenter().distanceTo(other.worldCenter());
+        if (!isLengthValid(length, link.linkType()) || isLengthDeformed(other, link)) {
+            return false;
+        }
+        return link.linkType() == LinkType.FREE
+                ? isRuntimeAngleValid(other)
+                : isLimitedPlacementValid(other);
+    }
+
+    private void dropLinkItem(LinkType linkType) {
+        if (level instanceof ServerLevel serverLevel) {
+            Block.popResource(serverLevel, worldPosition, linkItem(linkType));
+        }
+    }
+
     @Override
     public void sable$physicsTick(ServerSubLevel subLevel, RigidBodyHandle handle,
                                   double timeStep) {
@@ -203,7 +427,8 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
         }
 
         for (Connection link : List.copyOf(links)) {
-            if (!shouldControlPhysics(ownSubLevelId, link.subLevelId())) {
+            if (link.printPending()
+                    || !shouldControlPhysics(ownSubLevelId, link.subLevelId())) {
                 continue;
             }
             RigidLinkJointBlockEntity other = resolve(link);
@@ -583,7 +808,8 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
         if (!canAccept(linkType) || !other.canAccept(linkType)) {
             return LinkResult.FULL;
         }
-        if (getConnectionTo(other) != null || other.getConnectionTo(this) != null) {
+        if (getConnectionTo(other) != null || other.getConnectionTo(this) != null
+                || hasAwaitingLinkTo(other) || other.hasAwaitingLinkTo(this)) {
             return LinkResult.DUPLICATE;
         }
         double length = worldCenter().distanceTo(other.worldCenter());
@@ -600,11 +826,19 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
         UUID ownSubLevel = SableSubLevelHelper.getSubLevelId(level, worldPosition);
         UUID otherSubLevel = SableSubLevelHelper.getSubLevelId(level, other.worldPosition);
         UUID linkId = UUID.randomUUID();
+        boolean sameFrame = PrintedLinks.sameFrame(ownSubLevel, otherSubLevel);
         addConnection(new Connection(linkId, other.worldPosition, otherSubLevel,
-                length, true, linkType));
+                length, true, linkType,
+                other.worldPosition.subtract(worldPosition), sameFrame, false));
         other.addConnection(new Connection(linkId, worldPosition, ownSubLevel,
-                length, false, linkType));
+                length, false, linkType,
+                worldPosition.subtract(other.worldPosition), sameFrame, false));
         return LinkResult.SUCCESS;
+    }
+
+    private boolean hasAwaitingLinkTo(RigidLinkJointBlockEntity other) {
+        return links.stream().anyMatch(link -> link.printPending()
+                && link.pos().equals(other.worldPosition));
     }
 
     private void addConnection(Connection connection) {
@@ -629,6 +863,9 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
                 resultingLevel, worldPosition);
 
         for (Connection connection : List.copyOf(links)) {
+            if (connection.printPending()) {
+                continue;
+            }
             RigidLinkJointBlockEntity other = findJointDuringAssembly(
                     originLevel, resultingLevel, connection);
             if (other != null) {
@@ -662,7 +899,8 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
 
     private boolean containsLink(Connection connection) {
         return connection.id() == null
-                || links.stream().anyMatch(link -> sameLinkId(link, connection));
+                || links.stream().anyMatch(link -> !link.printPending()
+                && sameLinkId(link, connection));
     }
 
     private void replaceMovedEndpoint(Connection sourceConnection,
@@ -673,6 +911,9 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
         boolean changed = false;
         for (int index = 0; index < links.size(); index++) {
             Connection current = links.get(index);
+            if (current.printPending()) {
+                continue;
+            }
             boolean matches = sameLinkId(current, sourceConnection)
                     || current.id() == null && sourceConnection.id() == null
                     && current.pos().equals(oldPos)
@@ -717,6 +958,11 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
             boolean dropItem
     ) {
         if (!links.contains(connection)) {
+            return;
+        }
+
+        if (connection.printPending()) {
+            destroyAwaitingConnection(connection, dropItem);
             return;
         }
 
@@ -787,13 +1033,43 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
         }
     }
 
+    /**
+     * Removes a printed link that never completed. The item it cost is held
+     * by the controller end, so only that end refunds it. When the controller
+     * end goes, the awaiting partner end goes with it; when the partner end
+     * goes, the controller end keeps waiting (and keeps its item) so nothing
+     * is lost.
+     */
+    private void destroyAwaitingConnection(Connection connection, boolean dropItem) {
+        if (!removeLocalConnection(connection)) {
+            return;
+        }
+
+        if (connection.controller()
+                && level != null
+                && level.isLoaded(connection.pos())
+                && level.getBlockEntity(connection.pos())
+                instanceof RigidLinkJointBlockEntity other
+                && other != this) {
+            Connection partnerLink = other.findAwaitingPartnerLink(this, connection);
+            if (partnerLink != null) {
+                other.removeLocalConnection(partnerLink);
+            }
+        }
+
+        if (dropItem && connection.controller()) {
+            dropLinkItem(connection.linkType());
+        }
+    }
+
     private void removeReferenceTo(RigidLinkJointBlockEntity other,
                                    Connection sourceConnection) {
         UUID otherSubLevel = level == null ? null
                 : SableSubLevelHelper.getSubLevelId(level, other.worldPosition);
-        if (links.removeIf(link -> sameLinkId(link, sourceConnection)
+        if (links.removeIf(link -> !link.printPending()
+                && (sameLinkId(link, sourceConnection)
                 || link.pos().equals(other.worldPosition)
-                && Objects.equals(link.subLevelId(), otherSubLevel))) {
+                && Objects.equals(link.subLevelId(), otherSubLevel)))) {
             syncLinkState();
         }
     }
@@ -803,9 +1079,10 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
                                                 Connection sourceConnection) {
         UUID otherSubLevel = level == null ? null
                 : SableSubLevelHelper.getSubLevelId(level, other.worldPosition);
-        return links.stream().filter(link -> sameLinkId(link, sourceConnection)
+        return links.stream().filter(link -> !link.printPending()
+                && (sameLinkId(link, sourceConnection)
                 || link.pos().equals(other.worldPosition)
-                && Objects.equals(link.subLevelId(), otherSubLevel))
+                && Objects.equals(link.subLevelId(), otherSubLevel)))
                 .findFirst().orElse(null);
     }
 
@@ -886,6 +1163,10 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
         List<Connection> valid = new ArrayList<>();
 
         for (Connection link : links) {
+            if (link.printPending()) {
+                continue;
+            }
+
             RigidLinkJointBlockEntity other = resolve(link);
 
             if (other == null) {
@@ -908,7 +1189,7 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
     }
 
     public boolean references(RigidLinkJointBlockEntity other, Connection connection) {
-        if (level == null || other == null) {
+        if (level == null || other == null || connection.printPending()) {
             return false;
         }
         UUID ownSubLevel = SableSubLevelHelper.getSubLevelId(level, worldPosition);
@@ -917,10 +1198,11 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
                 || !Objects.equals(connection.subLevelId(), actualOtherSubLevel)) {
             return false;
         }
-        return other.links.stream().anyMatch(link -> sameLinkId(link, connection)
+        return other.links.stream().anyMatch(link -> !link.printPending()
+                && (sameLinkId(link, connection)
                 || link.pos().equals(worldPosition)
                 && Objects.equals(link.subLevelId(), ownSubLevel)
-                && link.linkType() == connection.linkType());
+                && link.linkType() == connection.linkType()));
     }
 
     @Nullable
@@ -939,7 +1221,8 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
     @Nullable
     private Connection getConnectionTo(RigidLinkJointBlockEntity other) {
         UUID otherSubLevel = SableSubLevelHelper.getSubLevelId(level, other.worldPosition);
-        return links.stream().filter(link -> link.pos().equals(other.worldPosition)
+        return links.stream().filter(link -> !link.printPending()
+                && link.pos().equals(other.worldPosition)
                 && Objects.equals(link.subLevelId(), otherSubLevel)).findFirst().orElse(null);
     }
 
@@ -1110,7 +1393,8 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
         }
         List<SubLevel> dependencies = new ArrayList<>();
         for (Connection link : links) {
-            if (link.subLevelId() == null || Objects.equals(link.subLevelId(), ownId)) {
+            if (link.printPending() || link.subLevelId() == null
+                    || Objects.equals(link.subLevelId(), ownId)) {
                 continue;
             }
             SubLevel subLevel = container.getSubLevel(link.subLevelId());
@@ -1121,11 +1405,36 @@ public class RigidLinkJointBlockEntity extends SmartBlockEntity
         return dependencies.isEmpty() ? null : dependencies;
     }
 
+    /**
+     * @param offset       partner position relative to the owning joint, as of
+     *                     the last save in a real level (schematic data)
+     * @param sameFrame    both ends were in the same frame (world or the same
+     *                     sub-level) at the last save; only those are printed
+     * @param printPending placed by a Schematicannon and still waiting for its
+     *                     partner end; inert until completed
+     */
     public record Connection(@Nullable UUID id, BlockPos pos, @Nullable UUID subLevelId,
-                             double restLength, boolean controller, LinkType linkType) {
+                             double restLength, boolean controller, LinkType linkType,
+                             BlockPos offset, boolean sameFrame, boolean printPending) {
+        public Connection(@Nullable UUID id, BlockPos pos, @Nullable UUID subLevelId,
+                          double restLength, boolean controller, LinkType linkType) {
+            this(id, pos, subLevelId, restLength, controller, linkType,
+                    BlockPos.ZERO, false, false);
+        }
+
         public Connection withEndpoint(BlockPos newPos, @Nullable UUID newSubLevelId) {
             return new Connection(id, newPos.immutable(), newSubLevelId,
-                    restLength, controller, linkType);
+                    restLength, controller, linkType, offset, sameFrame, printPending);
+        }
+
+        public Connection withPrintData(BlockPos newOffset, boolean newSameFrame) {
+            return new Connection(id, pos, subLevelId, restLength, controller,
+                    linkType, newOffset.immutable(), newSameFrame, printPending);
+        }
+
+        public Connection withRelativeEndpoint(BlockPos newPos, BlockPos newOffset) {
+            return new Connection(id, newPos.immutable(), subLevelId, restLength,
+                    controller, linkType, newOffset.immutable(), sameFrame, printPending);
         }
     }
 

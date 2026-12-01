@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ABA",
+    "B B",
+    "ABA"
+  ],
+  "key": {
+    "A": {
+      "item": "create:andesite_alloy"
+    },
+    "B": {
+      "item": "create:iron_sheet"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:tank_transmission_housing",
+    "count": 1
+  }
+}

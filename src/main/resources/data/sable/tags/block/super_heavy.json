@@ -1,0 +1,7 @@
+{
+  "replace": false,
+  "values": [
+    "mechanical_drive:engine",
+    "mechanical_drive:stirling_engine_flywheel"
+  ]
+}

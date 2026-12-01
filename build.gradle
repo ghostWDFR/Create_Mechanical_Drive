@@ -170,3 +170,8 @@ idea {
         downloadJavadoc = true
     }
 }
+
+// Optional local tooling, not part of the published sources.
+if (file('local-tools.gradle').exists()) {
+    apply from: 'local-tools.gradle'
+}

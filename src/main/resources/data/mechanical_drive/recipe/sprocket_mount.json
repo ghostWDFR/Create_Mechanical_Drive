@@ -1,0 +1,26 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "SIS",
+    "IBI",
+    "SCS"
+  ],
+  "key": {
+    "S": {
+      "item": "create:brass_sheet"
+    },
+    "I": {
+      "item": "create:brass_ingot"
+    },
+    "B": {
+      "item": "mechanical_drive:bearing_element"
+    },
+    "C": {
+      "item": "create:cogwheel"
+    }
+  },
+  "result": {
+    "id": "mechanical_drive:sprocket_mount",
+    "count": 1
+  }
+}

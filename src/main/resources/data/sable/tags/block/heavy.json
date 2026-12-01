@@ -1,0 +1,27 @@
+{
+  "replace": false,
+  "values": [
+    "mechanical_drive:car_gearbox_input",
+    "mechanical_drive:car_gearbox_speed",
+    "mechanical_drive:gear_reducer",
+    "mechanical_drive:mechanical_jack",
+    "mechanical_drive:sprocket_mount",
+    "mechanical_drive:idler_mount",
+    "mechanical_drive:torsion_mount",
+    "mechanical_drive:long_torsion_mount",
+    "mechanical_drive:steering_wheel_mount",
+    "mechanical_drive:double_steering_wheel_mount",
+    "mechanical_drive:double_wheel_mount",
+    "mechanical_drive:rigid_steering_wheel_mount",
+    "mechanical_drive:double_rigid_steering_wheel_mount",
+    "mechanical_drive:rigid_wheel_mount",
+    "mechanical_drive:double_rigid_wheel_mount",
+    "mechanical_drive:stirling_engine_heater",
+    "mechanical_drive:stirling_engine_core",
+    "mechanical_drive:stirling_engine_output",
+    "mechanical_drive:tank_transmission_frame",
+    "mechanical_drive:tank_transmission_housing",
+    "mechanical_drive:tank_transmission_distributor",
+    "mechanical_drive:tank_transmission_steering"
+  ]
+}

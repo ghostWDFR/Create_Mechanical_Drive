@@ -1,6 +1,13 @@
 package dev.createmechanicaldrive.content.stirling_engine;
 
+import dev.createmechanicaldrive.content.schematic.BlockStateTransforms;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
+import com.simibubi.create.api.schematic.requirement.SpecialBlockItemRequirement;
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement.ItemUseType;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement.StackRequirement;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -38,7 +45,8 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 
-public class StirlingEngineHeaterBlock extends Block implements EntityBlock, IWrenchable {
+public class StirlingEngineHeaterBlock extends Block
+        implements EntityBlock, IWrenchable, SpecialBlockItemRequirement {
     public static final DirectionProperty FACING = BlockStateProperties.FACING;
     public static final EnumProperty<Direction.Axis> AXIS = BlockStateProperties.AXIS;
     public static final BooleanProperty LIT = BlockStateProperties.LIT;
@@ -300,5 +308,32 @@ public class StirlingEngineHeaterBlock extends Block implements EntityBlock, IWr
 
         return (tickerLevel, tickerPos, tickerState, blockEntity) ->
                 ((StirlingEngineHeaterBlockEntity) blockEntity).tick();
+    }
+
+    /** Schematicannon: the heater, plus the cover when one is installed. */
+    @Override
+    public ItemRequirement getRequiredItems(BlockState state, @Nullable BlockEntity blockEntity) {
+        List<StackRequirement> requirements = new ArrayList<>();
+        requirements.add(new StackRequirement(new ItemStack(this), ItemUseType.CONSUME));
+        if (blockEntity instanceof StirlingEngineHeaterBlockEntity heater
+                && heater.hasCover()
+                && !heater.isCoverRemoving()) {
+            requirements.add(new StackRequirement(
+                    CreateMechanicalDrive.STIRLING_ENGINE_HEATER_COVER_ITEM.get().getDefaultInstance(),
+                    ItemUseType.CONSUME
+            ));
+        }
+        return new ItemRequirement(requirements);
+    }
+
+    /** Turns every orientation property (schematics, contraptions, sub-levels). */
+    @Override
+    public BlockState rotate(BlockState state, Rotation rotation) {
+        return BlockStateTransforms.rotate(state, rotation);
+    }
+
+    @Override
+    public BlockState mirror(BlockState state, Mirror mirror) {
+        return BlockStateTransforms.mirror(state, mirror);
     }
 }

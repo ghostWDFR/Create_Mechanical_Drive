@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "T",
+    "T"
+  ],
+  "key": {
+    "T": {
+      "item": "mechanical_drive:separated_tire"
+    }
+  },
+  "result": {
+    "id": "offroad:tire",
+    "count": 1
+  }
+}
