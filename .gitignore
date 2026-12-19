@@ -21,3 +21,15 @@ logs/
 src/generated/resources/.cache/
 
 clone.bat
+# Local tooling / agents (never public)
+.codex-tmp/
+.codex/
+.claude/
+.agents/
+.vscode/
+.settings/
+bin/
+.project
+.classpath
+AGENTS.md
+CLAUDE.md

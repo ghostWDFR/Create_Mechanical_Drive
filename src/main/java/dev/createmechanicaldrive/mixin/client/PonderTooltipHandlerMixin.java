@@ -1,5 +1,7 @@
 package dev.createmechanicaldrive.mixin.client;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
 import dev.createmechanicaldrive.infrastructure.ponder.CreateMechanicalDrivePonderTags;
 import net.createmod.catnip.animation.LerpedFloat;
@@ -14,7 +16,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(PonderTooltipHandler.class)
@@ -26,19 +27,26 @@ public abstract class PonderTooltipHandlerMixin {
     @Shadow
     static ItemStack trackingStack;
 
-    @Redirect(
+    // WrapOperation instead of Redirect: other mods (Gadgets & Gizmos, Unbound)
+    // redirect the same call, and two Redirects on one call crash the game.
+    // WrapOperations chain with each other and with a foreign Redirect.
+    // require = 0: this only adds the Ponder prompt to two items, so if another
+    // mod ever rewrites the method, the prompt is lost instead of the client.
+    @WrapOperation(
             method = "updateHovered",
             at = @At(
                     value = "INVOKE",
                     target = "Lnet/createmod/ponder/api/registration/SceneRegistryAccess;doScenesExistForId(Lnet/minecraft/resources/ResourceLocation;)Z"
-            )
+            ),
+            require = 0
     )
     private static boolean createMechanicalDrive$makeSelectorPonderable(
             SceneRegistryAccess sceneRegistry,
-            ResourceLocation component
+            ResourceLocation component,
+            Operation<Boolean> original
     ) {
         return createMechanicalDrive$isSelector(component)
-                || sceneRegistry.doScenesExistForId(component);
+                || original.call(sceneRegistry, component);
     }
 
     @Inject(
@@ -47,7 +55,8 @@ public abstract class PonderTooltipHandlerMixin {
                     value = "INVOKE",
                     target = "Lnet/createmod/ponder/foundation/ui/PonderUI;of(Lnet/minecraft/world/item/ItemStack;)Lnet/createmod/ponder/foundation/ui/PonderUI;"
             ),
-            cancellable = true
+            cancellable = true,
+            require = 0
     )
     private static void createMechanicalDrive$openSelector(
             CallbackInfo ci
