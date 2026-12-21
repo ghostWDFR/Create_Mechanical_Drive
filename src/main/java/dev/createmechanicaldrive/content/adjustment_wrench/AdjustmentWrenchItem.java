@@ -5,6 +5,7 @@ import dev.createmechanicaldrive.content.suspension.SpringTuningWrenchTarget;
 import dev.createmechanicaldrive.content.suspension_strut.CompactStrutSupportShapes;
 import dev.createmechanicaldrive.content.suspension_strut.SuspensionStrutBlockEntity;
 import dev.createmechanicaldrive.content.suspension_strut.SuspensionStrutSettings;
+import dev.createmechanicaldrive.content.tracks.mounts.TrackMountCollision;
 import dev.createmechanicaldrive.content.tracks.mounts.idler.IdlerMountBlockEntity;
 import dev.createmechanicaldrive.content.tracks.mounts.torsion.TorsionMountBlockEntity;
 import dev.createmechanicaldrive.content.wheel_mount_offset.WheelMountOffset;
@@ -81,6 +82,9 @@ public class AdjustmentWrenchItem extends Item {
     }
 
     private static InteractionResult handleUseOn(UseOnContext context) {
+        if (getMode(context.getItemInHand()) == WrenchMode.COLLISION) {
+            return toggleMountCollision(context);
+        }
         BlockEntity blockEntity = context.getLevel()
                 .getBlockEntity(context.getClickedPos());
         SuspensionStrutBlockEntity strut =
@@ -101,7 +105,7 @@ public class AdjustmentWrenchItem extends Item {
         }
         if (blockEntity instanceof TorsionMountBlockEntity torsionMount) {
             return switch (getMode(context.getItemInHand())) {
-                case ADJUST -> InteractionResult.PASS;
+                case ADJUST, COLLISION -> InteractionResult.PASS;
                 case COPY -> copyTankSettings(context, torsionMount);
                 case PASTE -> pasteTankSettings(context, torsionMount);
             };
@@ -114,7 +118,44 @@ public class AdjustmentWrenchItem extends Item {
             case ADJUST -> adjustOffset(context, offset);
             case COPY -> copySettings(context, offset);
             case PASTE -> pasteSettings(context, offset);
+            case COLLISION -> InteractionResult.PASS;
         };
+    }
+
+    private static InteractionResult toggleMountCollision(
+            UseOnContext context
+    ) {
+        Level level = context.getLevel();
+        BlockPos pos = context.getClickedPos();
+        if (!level.getBlockState(pos).hasProperty(
+                TrackMountCollision.COLLISION
+        )) {
+            return InteractionResult.PASS;
+        }
+        if (level.isClientSide) {
+            return InteractionResult.SUCCESS;
+        }
+
+        Boolean collision = TrackMountCollision.toggle(level, pos);
+        if (collision == null) {
+            return InteractionResult.PASS;
+        }
+        level.playSound(
+                null,
+                pos,
+                SoundEvents.UI_BUTTON_CLICK.value(),
+                SoundSource.BLOCKS,
+                0.5F,
+                collision ? 1.1F : 0.9F
+        );
+        showMessage(
+                context.getPlayer(),
+                collision
+                        ? "item.mechanical_drive.adjustment_wrench.collision_on"
+                        : "item.mechanical_drive.adjustment_wrench.collision_off",
+                collision ? ChatFormatting.GREEN : ChatFormatting.YELLOW
+        );
+        return InteractionResult.CONSUME;
     }
 
     public static InteractionResult interactWithStrut(
@@ -127,7 +168,7 @@ public class AdjustmentWrenchItem extends Item {
             return InteractionResult.PASS;
         }
         return switch (getMode(context.getItemInHand())) {
-            case ADJUST -> InteractionResult.PASS;
+            case ADJUST, COLLISION -> InteractionResult.PASS;
             case COPY -> copyStrutSettings(context, strut);
             case PASTE -> pasteStrutSettings(context, strut);
         };
@@ -1251,6 +1292,9 @@ public class AdjustmentWrenchItem extends Item {
         ),
         PASTE(
                 "item.mechanical_drive.adjustment_wrench.mode.paste"
+        ),
+        COLLISION(
+                "item.mechanical_drive.adjustment_wrench.mode.collision"
         );
 
         private final String translationKey;

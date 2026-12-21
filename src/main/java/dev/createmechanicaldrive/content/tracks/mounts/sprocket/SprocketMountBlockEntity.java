@@ -10,6 +10,9 @@ import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import dev.createmechanicaldrive.content.tracks.chain.TrackAssembly;
 import dev.createmechanicaldrive.content.tracks.chain.TrackAssemblyManager;
 import dev.createmechanicaldrive.content.tracks.chain.TrackEndpointContactPhysics;
+import dev.createmechanicaldrive.content.tracks.chain.TrackPathResolver;
+import dev.createmechanicaldrive.content.tracks.chain.TrackLinkedWheel;
+import dev.createmechanicaldrive.content.tracks.mounts.TrackMountAssemblyMove;
 import dev.createmechanicaldrive.content.tracks.mounts.idler.IdlerMountBlockEntity;
 import dev.createmechanicaldrive.content.tracks.mounts.torsion.TorsionMountBlockEntity;
 import dev.createmechanicaldrive.content.tracks.mounts.torsion.TorsionMountAttachments;
@@ -35,7 +38,8 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 
 public class SprocketMountBlockEntity extends KineticBlockEntity
-        implements Clearable, BlockEntitySubLevelActor {
+        implements Clearable, BlockEntitySubLevelActor,
+        TrackMountAssemblyMove {
     private static final String ATTACHMENT_TAG = "Attachment";
     private static final String TRACK_ASSEMBLY_TAG = "TrackAssembly";
     private static final String TRACK_SAG_TAG = "TrackSag";
@@ -66,6 +70,8 @@ public class SprocketMountBlockEntity extends KineticBlockEntity
     private int sagSyncTicks;
     private boolean sagVelocityInitialized;
     private boolean clientSagInitialized;
+    private boolean assemblyMoving;
+    private TrackPathResolver.Resolved lastRenderedTrack;
 
     public SprocketMountBlockEntity(
             BlockEntityType<?> type,
@@ -102,7 +108,8 @@ public class SprocketMountBlockEntity extends KineticBlockEntity
                 timeStep,
                 getBlockPos().getCenter(),
                 facing,
-                radius
+                radius,
+                getSpeed()
         );
     }
 
@@ -113,6 +120,10 @@ public class SprocketMountBlockEntity extends KineticBlockEntity
             return;
         }
         if (!level.isClientSide) {
+            if (trackAssembly != null
+                    && (level.getGameTime() + worldPosition.asLong()) % 40L == 0L) {
+                relinkTrackWheels();
+            }
             if (trackAssembly != null
                     && Sable.HELPER.getContaining(this) == null) {
                 trackSag = Mth.lerp(
@@ -172,6 +183,18 @@ public class SprocketMountBlockEntity extends KineticBlockEntity
         visualAngle += visualAngularVelocity;
     }
 
+    private void relinkTrackWheels() {
+        for (BlockPos nodePos : trackAssembly.nodes()) {
+            if (nodePos.equals(worldPosition) || !level.isLoaded(nodePos)) {
+                continue;
+            }
+            if (level.getBlockEntity(nodePos) instanceof TrackLinkedWheel linked
+                    && linked.mechanicalDrive$getTrackSprocket() == null) {
+                linked.mechanicalDrive$setTrackSprocket(worldPosition);
+            }
+        }
+    }
+
     private double passiveTrackAngularVelocity() {
         double trackVelocity = 0.0D;
         int groundedWheels = 0;
@@ -209,6 +232,14 @@ public class SprocketMountBlockEntity extends KineticBlockEntity
         );
     }
 
+    public TrackPathResolver.Resolved getLastRenderedTrack() {
+        return lastRenderedTrack;
+    }
+
+    public void setLastRenderedTrack(TrackPathResolver.Resolved resolved) {
+        lastRenderedTrack = resolved;
+    }
+
     public double getLerpedTrackSag(float partialTick) {
         return Mth.lerp(partialTick, previousTrackSag, trackSag);
     }
@@ -221,7 +252,20 @@ public class SprocketMountBlockEntity extends KineticBlockEntity
         return inventory.getStackInSlot(0);
     }
 
+    @Override
+    public void mechanicalDrive$prepareAssemblyMove() {
+        assemblyMoving = true;
+    }
+
+    @Override
+    public boolean mechanicalDrive$isAssemblyMoving() {
+        return assemblyMoving;
+    }
+
     public void onAttachmentChanged() {
+        if (assemblyMoving) {
+            return;
+        }
         if (trackAssembly != null
                 && !SprocketWheelItem.isSprocketWheel(getAttachment())) {
             TrackAssemblyManager.disassemble(this, true);
@@ -242,6 +286,7 @@ public class SprocketMountBlockEntity extends KineticBlockEntity
             return;
         }
         this.trackAssembly = trackAssembly;
+        lastRenderedTrack = null;
         trackMotionSamplePoint = null;
         resetTrackSag(trackAssembly == null ? 0.0D : baseTrackSag());
         setChanged();
@@ -321,6 +366,7 @@ public class SprocketMountBlockEntity extends KineticBlockEntity
         );
         trackAssembly = loadedAssembly;
         if (assemblyChanged) {
+            lastRenderedTrack = null;
             trackMotionSamplePoint = null;
             resetSagVelocity();
         }

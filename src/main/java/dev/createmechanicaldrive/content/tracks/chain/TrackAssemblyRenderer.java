@@ -62,7 +62,12 @@ public final class TrackAssemblyRenderer {
                 true
         );
         if (resolved == null) {
-            return;
+            resolved = mount.getLastRenderedTrack();
+            if (resolved == null) {
+                return;
+            }
+        } else {
+            mount.setLastRenderedTrack(resolved);
         }
         Direction facing = resolved.facing();
         Direction rolling = resolved.rolling();

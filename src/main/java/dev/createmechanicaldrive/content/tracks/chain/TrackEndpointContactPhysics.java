@@ -36,10 +36,20 @@ public final class TrackEndpointContactPhysics {
     private static final double CONTACT_RELEASE_TOLERANCE = 0.10D;
     private static final double POSITION_CORRECTION = 0.85D;
     private static final double MAX_CORRECTION_SPEED = 2.5D;
+    private static final double WARMUP_CORRECTION_SPEED = 0.5D;
+    private static final double WARMUP_SECONDS = 2.0D;
     private static final double SUPPORT_SLOP = 0.01D;
     private static final double LATERAL_RESPONSE = 0.75D;
-    private static final double ROLLING_RESISTANCE = 0.025D;
+    private static final double ROLLING_RESISTANCE = 1.5D;
+    private static final double ROLLING_RESISTANCE_MASS = 10.0D;
     private static final double MAX_FRICTION_MULTIPLIER = 1.25D;
+    private static final double DRIVE_FORCE = 0.875D;
+    private static final double STEP_THRESHOLD = 0.1D;
+    private static final double STEP_CLEARANCE = 0.04D;
+    private static final double HULL_CLEARANCE = 0.04D;
+    private static final double[] SCAN_OFFSETS = {
+            0.0D, -0.25D, 0.25D, -0.5D, 0.5D, -0.75D, 0.75D, -1.0D, 1.0D
+    };
 
     private static final Collection<State> PENDING_FORCE_APPLICATIONS =
             new ObjectOpenHashSet<>();
@@ -65,13 +75,15 @@ public final class TrackEndpointContactPhysics {
             double timeStep,
             Vec3 wheelCenter,
             Direction facing,
-            double contactRadius
+            double contactRadius,
+            float trackSpeed
     ) {
         BlockEntity mount = state.mount;
         Level level = mount.getLevel();
         if (level == null || timeStep <= 0.0D) {
             return;
         }
+        state.warmup += timeStep;
 
         Pose3d vehiclePose = subLevel.logicalPose();
         Direction rollingDirection = facing.getClockWise();
@@ -129,10 +141,14 @@ public final class TrackEndpointContactPhysics {
         }
 
         double positionError = contactRadius - contact.distance;
+        double maxCorrectionSpeed = state.warmup < WARMUP_SECONDS
+                ? WARMUP_CORRECTION_SPEED
+                : MAX_CORRECTION_SPEED;
+
         double correctionSpeed = Mth.clamp(
                 positionError * POSITION_CORRECTION / timeStep,
                 0.0D,
-                MAX_CORRECTION_SPEED
+                maxCorrectionSpeed
         );
         Vector3d localGravity = DimensionPhysicsData.getGravity(level);
         vehiclePose.transformNormalInverse(localGravity);
@@ -167,6 +183,11 @@ public final class TrackEndpointContactPhysics {
                         level.getBlockState(contact.hitBlock)
                 ));
         double usableFriction = Math.min(friction, 1.0D);
+        double driveImpulse = facing.getAxisDirection().getStep()
+                * trackSpeed
+                * usableFriction
+                * DRIVE_FORCE
+                * timeStep;
         Vector3d position = new Vector3d(state.forcePosition);
         Vector3d normal = new Vector3d(localNormal);
         Vector3d lateral = new Vector3d(lateralAxis);
@@ -194,12 +215,24 @@ public final class TrackEndpointContactPhysics {
                     Vector3d impulse = new Vector3d(normal)
                             .mul(normalImpulse)
                             .fma(lateralImpulse, lateral);
+                    impulse.fma(
+                            Mth.clamp(
+                                    driveImpulse,
+                                    -maxFrictionImpulse,
+                                    maxFrictionImpulse
+                            ),
+                            rolling
+                    );
                     if (Double.isFinite(inverseRollingMass)
                             && inverseRollingMass > 1.0E-8D) {
                         double rollingImpulse = -postVelocity.dot(rolling)
-                                / inverseRollingMass
+                                * Math.min(
+                                        1.0D / inverseRollingMass,
+                                        ROLLING_RESISTANCE_MASS
+                                )
                                 * ROLLING_RESISTANCE
-                                * usableFriction;
+                                * usableFriction
+                                * timeStep;
                         impulse.fma(
                                 Mth.clamp(
                                         rollingImpulse,
@@ -228,12 +261,13 @@ public final class TrackEndpointContactPhysics {
             double radius
     ) {
         double closestDistance = MAX_GROUND_SCAN;
+        double centerDistance = MAX_GROUND_SCAN;
         Direction closestNormal = Direction.UP;
         SubLevel closestSubLevel = null;
         BlockPos closestBlock = null;
         Vec3 rolling = JOMLConversion.toMojang(rollingAxis);
 
-        for (int offset = -1; offset <= 1; offset++) {
+        for (double offset : SCAN_OFFSETS) {
             Vec3 rayStart = wheelCenter
                     .add(rolling.scale(offset))
                     .add(0.0D, radius + CONTACT_TOLERANCE, 0.0D);
@@ -295,6 +329,13 @@ public final class TrackEndpointContactPhysics {
                     - rollingProjection * offset / suspensionProjection
                     + radius * (1.0D
                     - wheelPlaneProjection / suspensionProjection);
+            distance -= HULL_CLEARANCE
+                    + radius * Math.abs(rollingProjection);
+            if (offset == 0.0D) {
+                centerDistance = distance;
+            } else if (centerDistance - distance > STEP_THRESHOLD) {
+                distance -= STEP_CLEARANCE;
+            }
             if (distance >= closestDistance) {
                 continue;
             }
@@ -358,6 +399,7 @@ public final class TrackEndpointContactPhysics {
         private final Vector3d forcePosition = new Vector3d();
         private final ForceTotal accumulatedForces = new ForceTotal();
         private boolean offGround = true;
+        private double warmup;
 
         public State(BlockEntity mount) {
             this.mount = mount;

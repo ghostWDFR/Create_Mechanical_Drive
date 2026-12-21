@@ -1,6 +1,10 @@
 package dev.createmechanicaldrive.content.tracks.mounts.torsion;
 
 import dev.createmechanicaldrive.content.schematic.BlockStateTransforms;
+import dev.createmechanicaldrive.content.tracks.mounts.TrackMountCollision;
+import dev.createmechanicaldrive.content.tracks.mounts.TrackMountAssemblyMove;
+import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
@@ -41,7 +45,8 @@ import java.util.EnumMap;
 import java.util.Map;
 
 public class TorsionMountBlock extends Block
-        implements IBE<TorsionMountBlockEntity>, IWrenchable {
+        implements IBE<TorsionMountBlockEntity>, IWrenchable,
+        BlockSubLevelAssemblyListener {
     public static final DirectionProperty HORIZONTAL_FACING =
             BlockStateProperties.HORIZONTAL_FACING;
     public static final BooleanProperty REVERSED =
@@ -58,7 +63,8 @@ public class TorsionMountBlock extends Block
         super(properties);
         registerDefaultState(defaultBlockState()
                 .setValue(HORIZONTAL_FACING, Direction.NORTH)
-                .setValue(REVERSED, false));
+                .setValue(REVERSED, false)
+                .setValue(TrackMountCollision.COLLISION, true));
     }
 
     public boolean supportsAttachment(ItemStack stack) {
@@ -82,7 +88,11 @@ public class TorsionMountBlock extends Block
             StateDefinition.Builder<Block, BlockState> builder
     ) {
         super.createBlockStateDefinition(builder);
-        builder.add(HORIZONTAL_FACING, REVERSED);
+        builder.add(
+                HORIZONTAL_FACING,
+                REVERSED,
+                TrackMountCollision.COLLISION
+        );
     }
 
     @Nullable
@@ -108,11 +118,7 @@ public class TorsionMountBlock extends Block
     ) {
         Direction output = state.getValue(HORIZONTAL_FACING);
         BlockPos supportPos = pos.relative(output.getOpposite());
-        return level.getBlockState(supportPos).isFaceSturdy(
-                level,
-                supportPos,
-                output
-        );
+        return !level.getBlockState(supportPos).isAir();
     }
 
     @Override
@@ -382,7 +388,7 @@ public class TorsionMountBlock extends Block
     ) {
         if (!state.is(newState.getBlock())) {
             TorsionMountBlockEntity mount = getMount(level, pos);
-            if (mount != null) {
+            if (mount != null && !TrackMountAssemblyMove.isMoving(mount)) {
                 dev.createmechanicaldrive.content.tracks.chain.TrackAssemblyManager
                         .disassembleForWheel(mount);
             }
@@ -423,6 +429,27 @@ public class TorsionMountBlock extends Block
     }
 
     @Override
+    public void beforeMove(
+            ServerLevel originLevel,
+            ServerLevel resultingLevel,
+            BlockState newState,
+            BlockPos oldPos,
+            BlockPos newPos
+    ) {
+        TrackMountAssemblyMove.prepare(originLevel, oldPos);
+    }
+
+    @Override
+    public void afterMove(
+            ServerLevel originLevel,
+            ServerLevel resultingLevel,
+            BlockState newState,
+            BlockPos oldPos,
+            BlockPos newPos
+    ) {
+    }
+
+    @Override
     protected void neighborChanged(
             BlockState state,
             Level level,
@@ -457,7 +484,7 @@ public class TorsionMountBlock extends Block
             BlockPos pos,
             CollisionContext context
     ) {
-        return baseShape(state);
+        return TrackMountCollision.apply(state, baseShape(state));
     }
 
     @Override

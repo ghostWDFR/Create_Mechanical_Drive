@@ -39,7 +39,7 @@ import java.lang.reflect.Method;
 import java.util.List;
 
 public class GearboxAxialLeverBlock extends Block implements EntityBlock, IWrenchable {
-    public static final DirectionProperty FACING = BlockStateProperties.FACING;
+    public static final DirectionProperty FACING = BlockStateProperties.HORIZONTAL_FACING;
     public static final EnumProperty<GearboxPosition> POSITION = EnumProperty.create("position", GearboxPosition.class);
     private static final VoxelShape SHAPE = Block.box(3.0, 0.0, 3.0, 13.0, 15.0, 13.0);
     private static boolean sableLookupInitialized;

@@ -3,6 +3,10 @@ package dev.createmechanicaldrive.content.tracks.mounts.sprocket;
 import com.simibubi.create.content.kinetics.base.HorizontalKineticBlock;
 import com.simibubi.create.foundation.block.IBE;
 import dev.createmechanicaldrive.CreateMechanicalDrive;
+import dev.createmechanicaldrive.content.tracks.mounts.TrackMountCollision;
+import dev.createmechanicaldrive.content.tracks.mounts.TrackMountAssemblyMove;
+import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
+import net.minecraft.server.level.ServerLevel;
 import dev.createmechanicaldrive.content.tracks.chain.TrackAssemblyManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -22,6 +26,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -31,7 +36,8 @@ import java.util.EnumMap;
 import java.util.Map;
 
 public class SprocketMountBlock extends HorizontalKineticBlock
-        implements IBE<SprocketMountBlockEntity> {
+        implements IBE<SprocketMountBlockEntity>,
+        BlockSubLevelAssemblyListener {
     private static final VoxelShape SHAPE_UP = Shapes.or(
             Block.box(3.0D, 0.0D, 1.0D, 13.0D, 1.0D, 15.0D),
             Block.box(2.0D, 0.0D, 2.0D, 14.0D, 1.0D, 14.0D),
@@ -43,6 +49,16 @@ public class SprocketMountBlock extends HorizontalKineticBlock
 
     public SprocketMountBlock(Properties properties) {
         super(properties);
+        registerDefaultState(defaultBlockState()
+                .setValue(TrackMountCollision.COLLISION, true));
+    }
+
+    @Override
+    protected void createBlockStateDefinition(
+            StateDefinition.Builder<Block, BlockState> builder
+    ) {
+        super.createBlockStateDefinition(builder);
+        builder.add(TrackMountCollision.COLLISION);
     }
 
     @Nullable
@@ -88,11 +104,7 @@ public class SprocketMountBlock extends HorizontalKineticBlock
     ) {
         Direction outputDirection = state.getValue(HORIZONTAL_FACING);
         BlockPos supportPos = pos.relative(outputDirection.getOpposite());
-        return level.getBlockState(supportPos).isFaceSturdy(
-                level,
-                supportPos,
-                outputDirection
-        );
+        return !level.getBlockState(supportPos).isAir();
     }
 
     @Override
@@ -250,7 +262,7 @@ public class SprocketMountBlock extends HorizontalKineticBlock
     ) {
         if (!state.is(newState.getBlock())) {
             SprocketMountBlockEntity mount = getMount(level, pos);
-            if (mount != null) {
+            if (mount != null && !TrackMountAssemblyMove.isMoving(mount)) {
                 dev.createmechanicaldrive.content.tracks.chain.TrackAssemblyManager
                         .disassemble(mount, true);
             }
@@ -275,6 +287,27 @@ public class SprocketMountBlock extends HorizontalKineticBlock
         }
 
         super.onRemove(state, level, pos, newState, moving);
+    }
+
+    @Override
+    public void beforeMove(
+            ServerLevel originLevel,
+            ServerLevel resultingLevel,
+            BlockState newState,
+            BlockPos oldPos,
+            BlockPos newPos
+    ) {
+        TrackMountAssemblyMove.prepare(originLevel, oldPos);
+    }
+
+    @Override
+    public void afterMove(
+            ServerLevel originLevel,
+            ServerLevel resultingLevel,
+            BlockState newState,
+            BlockPos oldPos,
+            BlockPos newPos
+    ) {
     }
 
     @Override
@@ -330,14 +363,14 @@ public class SprocketMountBlock extends HorizontalKineticBlock
             CollisionContext context
     ) {
         Direction outputDirection = state.getValue(HORIZONTAL_FACING);
-        return Shapes.or(
+        return TrackMountCollision.apply(state, Shapes.or(
                 rotateShape(outputDirection),
                 SprocketMountAttachmentShapes.getCollisionShape(
                         getAttachment(level, pos),
                         outputDirection,
                         context
                 )
-        );
+        ));
     }
 
     @Override

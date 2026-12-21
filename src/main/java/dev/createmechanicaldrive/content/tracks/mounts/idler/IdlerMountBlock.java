@@ -1,5 +1,9 @@
 package dev.createmechanicaldrive.content.tracks.mounts.idler;
 
+import dev.createmechanicaldrive.content.tracks.mounts.TrackMountCollision;
+import dev.createmechanicaldrive.content.tracks.mounts.TrackMountAssemblyMove;
+import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
+import net.minecraft.server.level.ServerLevel;
 import dev.createmechanicaldrive.content.schematic.BlockStateTransforms;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
@@ -38,7 +42,8 @@ import java.util.EnumMap;
 import java.util.Map;
 
 public class IdlerMountBlock extends Block
-        implements IBE<IdlerMountBlockEntity>, IWrenchable {
+        implements IBE<IdlerMountBlockEntity>, IWrenchable,
+        BlockSubLevelAssemblyListener {
     public static final DirectionProperty HORIZONTAL_FACING =
             BlockStateProperties.HORIZONTAL_FACING;
 
@@ -59,10 +64,9 @@ public class IdlerMountBlock extends Block
     public IdlerMountBlock(Properties properties) {
         super(properties);
         registerDefaultState(
-                defaultBlockState().setValue(
-                        HORIZONTAL_FACING,
-                        Direction.NORTH
-                )
+                defaultBlockState()
+                        .setValue(HORIZONTAL_FACING, Direction.NORTH)
+                        .setValue(TrackMountCollision.COLLISION, true)
         );
     }
 
@@ -71,7 +75,7 @@ public class IdlerMountBlock extends Block
             StateDefinition.Builder<Block, BlockState> builder
     ) {
         super.createBlockStateDefinition(builder);
-        builder.add(HORIZONTAL_FACING);
+        builder.add(HORIZONTAL_FACING, TrackMountCollision.COLLISION);
     }
 
     @Nullable
@@ -258,7 +262,7 @@ public class IdlerMountBlock extends Block
     ) {
         if (!state.is(newState.getBlock())) {
             IdlerMountBlockEntity mount = getMount(level, pos);
-            if (mount != null) {
+            if (mount != null && !TrackMountAssemblyMove.isMoving(mount)) {
                 dev.createmechanicaldrive.content.tracks.chain.TrackAssemblyManager
                         .disassembleForWheel(mount);
             }
@@ -284,6 +288,27 @@ public class IdlerMountBlock extends Block
         }
 
         super.onRemove(state, level, pos, newState, moving);
+    }
+
+    @Override
+    public void beforeMove(
+            ServerLevel originLevel,
+            ServerLevel resultingLevel,
+            BlockState newState,
+            BlockPos oldPos,
+            BlockPos newPos
+    ) {
+        TrackMountAssemblyMove.prepare(originLevel, oldPos);
+    }
+
+    @Override
+    public void afterMove(
+            ServerLevel originLevel,
+            ServerLevel resultingLevel,
+            BlockState newState,
+            BlockPos oldPos,
+            BlockPos newPos
+    ) {
     }
 
     @Override
@@ -341,11 +366,15 @@ public class IdlerMountBlock extends Block
         BlockEntity blockEntity = level.getBlockEntity(pos);
 
         if (blockEntity instanceof IdlerMountBlockEntity mount) {
-            return mount.getCachedCollisionShape();
+            return TrackMountCollision.apply(
+                    state,
+                    mount.getCachedCollisionShape()
+            );
         }
 
-        return STATIC_MOUNT_SHAPES.get(
-                state.getValue(HORIZONTAL_FACING)
+        return TrackMountCollision.apply(
+                state,
+                STATIC_MOUNT_SHAPES.get(state.getValue(HORIZONTAL_FACING))
         );
     }
 

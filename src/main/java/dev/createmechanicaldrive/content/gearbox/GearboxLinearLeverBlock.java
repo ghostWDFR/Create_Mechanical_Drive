@@ -45,7 +45,7 @@ public class GearboxLinearLeverBlock
         implements EntityBlock, IWrenchable {
 
     public static final DirectionProperty FACING =
-            BlockStateProperties.FACING;
+            BlockStateProperties.HORIZONTAL_FACING;
 
     public static final EnumProperty<GearboxPosition> POSITION =
             EnumProperty.create("position", GearboxPosition.class);

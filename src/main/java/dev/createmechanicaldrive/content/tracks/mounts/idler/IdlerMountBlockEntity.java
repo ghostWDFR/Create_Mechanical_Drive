@@ -9,6 +9,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour
 import dev.createmechanicaldrive.content.tracks.chain.TrackAssemblyManager;
 import dev.createmechanicaldrive.content.tracks.chain.TrackEndpointContactPhysics;
 import dev.createmechanicaldrive.content.tracks.chain.TrackLinkedWheel;
+import dev.createmechanicaldrive.content.tracks.mounts.TrackMountAssemblyMove;
 import dev.createmechanicaldrive.content.tracks.wheels.idler.IdlerWheelItem;
 import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
@@ -31,7 +32,8 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.List;
 
 public class IdlerMountBlockEntity extends SmartBlockEntity
-        implements Clearable, TrackLinkedWheel, BlockEntitySubLevelActor {
+        implements Clearable, TrackLinkedWheel, BlockEntitySubLevelActor,
+        TrackMountAssemblyMove {
     private static final String ATTACHMENT_TAG = "Attachment";
     private static final String AXLE_OFFSET_TAG = "AxleOffset";
     /** Sprocket offset in this mount's own frame, see {@link TrackLocalPos}. */
@@ -45,6 +47,7 @@ public class IdlerMountBlockEntity extends SmartBlockEntity
     private final TrackEndpointContactPhysics.State endpointContact;
     private double axleOffset;
     private BlockPos trackSprocket;
+    private boolean assemblyMoving;
 
     private VoxelShape cachedOutlineShape;
     private VoxelShape cachedCollisionShape;
@@ -84,7 +87,8 @@ public class IdlerMountBlockEntity extends SmartBlockEntity
                 timeStep,
                 getTrackWheelCenter(),
                 facing,
-                radius
+                radius,
+                owner.getSpeed()
         );
     }
 
@@ -174,7 +178,20 @@ public class IdlerMountBlockEntity extends SmartBlockEntity
         sendData();
     }
 
+    @Override
+    public void mechanicalDrive$prepareAssemblyMove() {
+        assemblyMoving = true;
+    }
+
+    @Override
+    public boolean mechanicalDrive$isAssemblyMoving() {
+        return assemblyMoving;
+    }
+
     public void onAttachmentChanged() {
+        if (assemblyMoving) {
+            return;
+        }
         if (trackSprocket != null
                 && !dev.createmechanicaldrive.content.tracks.wheels.idler.IdlerWheelItem
                 .isIdlerWheel(getAttachment())) {

@@ -1,28 +1,28 @@
 {
   "variants": {
-    "axis=x,facing=east": {
+    "facing=east": {
       "model": "mechanical_drive:block/rotary_limiter/rotary_limiter",
       "y": 90
     },
-    "axis=x,facing=west": {
+    "facing=west": {
       "model": "mechanical_drive:block/rotary_limiter/rotary_limiter",
       "y": 270
     },
 
-    "axis=z,facing=south": {
+    "facing=south": {
       "model": "mechanical_drive:block/rotary_limiter/rotary_limiter",
       "y": 180
     },
-    "axis=z,facing=north": {
+    "facing=north": {
       "model": "mechanical_drive:block/rotary_limiter/rotary_limiter"
     },
 
-    "axis=y,facing=up": {
+    "facing=up": {
       "model": "mechanical_drive:block/rotary_limiter/rotary_limiter",
       "x": 90,
       "y": 180
     },
-    "axis=y,facing=down": {
+    "facing=down": {
       "model": "mechanical_drive:block/rotary_limiter/rotary_limiter",
       "x": 270,
       "y": 180

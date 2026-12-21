@@ -4,8 +4,10 @@ import java.util.ArrayList;
 import com.simibubi.create.content.schematics.requirement.ItemRequirement;
 import dev.createmechanicaldrive.content.schematic.AssembledSchematicNbt;
 import dev.createmechanicaldrive.content.tracks.chain.TrackLocalPos;
+import dev.createmechanicaldrive.content.tracks.mounts.TrackMountAssemblyMove;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import dev.createmechanicaldrive.content.suspension.RigidContactSolver;
 import dev.createmechanicaldrive.content.suspension.SuspensionSpringTuning;
 import dev.createmechanicaldrive.content.suspension.SpringTuningWrenchTarget;
 import dev.createmechanicaldrive.content.tracks.chain.TrackAssemblyManager;
@@ -24,6 +26,7 @@ import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
 import dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension;
 import dev.ryanhcode.sable.physics.config.block_properties.PhysicsBlockPropertyHelper;
+import dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData;
 import dev.ryanhcode.sable.platform.SableEventPlatform;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
@@ -47,11 +50,14 @@ import org.joml.Vector3d;
 import org.joml.Vector3dc;
 
 import java.util.Collection;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.List;
 
 public class TorsionMountBlockEntity extends SmartBlockEntity
         implements BlockEntitySubLevelActor, Clearable,
-        SuspensionSpringTuning, SpringTuningWrenchTarget, TrackLinkedWheel {
+        SuspensionSpringTuning, SpringTuningWrenchTarget, TrackLinkedWheel,
+        TrackMountAssemblyMove {
     private static final String ATTACHMENT_TAG = "Attachment";
     private static final String SUPPORT_WHEEL_TAG = "SupportWheel";
     /** Sprocket offset in this mount's own frame, see {@link TrackLocalPos}. */
@@ -66,6 +72,7 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
     public static final double ARM_LENGTH = 8.0D / 16.0D;
     public static final double MIN_ARM_ANGLE = Math.toRadians(-20.0D);
     public static final double MAX_ARM_ANGLE = Math.toRadians(50.0D);
+    private static final double MAX_DROOP_ANGLE = Math.toRadians(75.0D);
     private static final double DEFAULT_REST_ARM_ANGLE =
             Math.toRadians(DEFAULT_REST_ANGLE_DEGREES);
 
@@ -76,11 +83,23 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
     private static final double DEFAULT_SPRING_MULTIPLIER = 0.65D;
     private static final double DEFAULT_DAMPING_MULTIPLIER = 0.75D;
     private static final double MIN_BUMP_ACCELERATION = 18.0D;
-    private static final double MAX_BUMP_ACCELERATION = 55.0D;
+    private static final double MAX_BUMP_ACCELERATION = 25.0D;
+    private static final double MAX_HEAVE_SPEED = 4.5D;
+    private static final double MAX_LIFT_SPEED = 1.5D;
+    private static final double LOAD_SHARE_FACTOR = 0.385D;
+    private static final double MAX_DROOP = 0.25D;
+    private static final double WAKE_THRESHOLD = 0.01D;
+    private static final double TRACE_LIFT = 0.45D;
+    private static final double BUMP_STOP_CORRECTION = 0.5D;
+    private static final double MAX_BUMP_STOP_SPEED = 1.0D;
+    private static final double WARMUP_SECONDS = 2.0D;
+    private static final double WARMUP_MAX_ACCELERATION = 15.0D;
 
     private static final Collection<TorsionMountBlockEntity>
             PENDING_FORCE_APPLICATIONS = new ObjectOpenHashSet<>();
     private static boolean physicsCallbackRegistered;
+    private static final Map<ServerSubLevel, WheelCount> WHEEL_COUNTS =
+            new WeakHashMap<>();
 
     private final TorsionMountInventory inventory;
     private final Vector3d pendingForcePosition = new Vector3d();
@@ -108,6 +127,9 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
             DEFAULT_REST_ANGLE_DEGREES;
     private BlockPos trackSprocket;
     private boolean bigWheelOrderFlipped;
+    private double physicsWarmup;
+    private double lastGroundDistance;
+    private boolean assemblyMoving;
 
     public TorsionMountBlockEntity(
             BlockEntityType<?> type,
@@ -143,6 +165,7 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
             }
         }
         PENDING_FORCE_APPLICATIONS.clear();
+        WHEEL_COUNTS.values().forEach(WheelCount::finishTick);
     }
 
     @Override
@@ -155,6 +178,7 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
             RigidBodyHandle handle,
             double timeStep
     ) {
+        physicsWarmup += Math.max(timeStep, 0.0D);
         ItemStack attachment = getAttachment();
         if (!TorsionMountAttachments.hasSuspensionWheel(attachment)
                 || timeStep <= 0.0D) {
@@ -162,6 +186,11 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
             return;
         }
 
+        WheelCount wheelCount = WHEEL_COUNTS.computeIfAbsent(
+                subLevel,
+                ignored -> new WheelCount()
+        );
+        wheelCount.current++;
         float wheelRadius = TorsionMountAttachments.wheelRadius(attachment);
         float contactRadius = trackContactRadius(wheelRadius);
         Direction facing = getBlockState().getValue(
@@ -175,15 +204,17 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
                 contactRadius
         );
         double groundDistance = contact.distance();
+        if (Math.abs(groundDistance - lastGroundDistance) > WAKE_THRESHOLD) {
+            lastGroundDistance = groundDistance;
+            wakeVehicle(subLevel);
+        }
         physicsExtension = Mth.clamp(
                 groundDistance - contactRadius,
                 minExtension(),
-                restExtension()
+                droopExtension()
         );
 
-        if (groundDistance > restExtension() + contactRadius
-                + 0.25D * suspensionBumpClearanceMultiplier) {
-            physicsExtension = restExtension();
+        if (groundDistance > droopExtension() + contactRadius) {
             return;
         }
 
@@ -212,12 +243,18 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
         double tractionScale = SUSPENSION_STRENGTH
                 * massFactor
                 * 2.0D;
+        double loadShare = subLevel.getMassTracker().getMass()
+                / wheelCount.supporting();
+        double sprungMass = Math.max(
+                Math.min(effectiveMass, SUSPENSION_STRENGTH),
+                loadShare * LOAD_SHARE_FACTOR
+        );
         double springScale = SUSPENSION_STRENGTH
-                * massFactor
+                * sprungMass
                 * 40.0D
                 * suspensionSpringMultiplier;
         double dampingScale = SUSPENSION_STRENGTH
-                * massFactor
+                * sprungMass
                 * suspensionDampingMultiplier;
 
         Vector3d worldVelocity = Sable.HELPER.getVelocity(
@@ -262,30 +299,35 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
                 MIN_BUMP_ACCELERATION,
                 MAX_BUMP_ACCELERATION
         );
-        springImpulse = Math.min(
+        boolean warmingUp = physicsWarmup < WARMUP_SECONDS;
+        if (warmingUp) {
+            maxBumpAcceleration = Math.min(
+                    maxBumpAcceleration,
+                    WARMUP_MAX_ACCELERATION
+            );
+        }
+        springImpulse = Mth.clamp(
                 springImpulse,
+                0.0D,
                 effectiveMass * maxBumpAcceleration * timeStep
         );
+        double heaveSpeed = vehiclePose.transformNormalInverse(
+                Sable.HELPER.getVelocity(
+                        level,
+                        new Vector3d(subLevel.getMassTracker().getCenterOfMass())
+                )
+        ).y;
+        springImpulse *= Mth.clamp(
+                1.0D
+                        - Math.max(heaveSpeed, 0.0D) / MAX_HEAVE_SPEED
+                        - Math.max(localVelocity.y - heaveSpeed, 0.0D)
+                        / MAX_LIFT_SPEED,
+                0.0D,
+                1.0D
+        );
 
-        Direction hitDirection = contact.normal();
-        Vec3 suspensionImpulse = new Vec3(
-                springImpulse * hitDirection.getStepX(),
-                springImpulse * hitDirection.getStepY(),
-                springImpulse * hitDirection.getStepZ()
-        );
-        if (contact.hitSubLevel() != null) {
-            suspensionImpulse = contact.hitSubLevel()
-                    .logicalPose()
-                    .transformNormal(suspensionImpulse);
-        }
-        suspensionImpulse = vehiclePose.transformNormalInverse(
-                suspensionImpulse
-        );
-        pendingImpulse.set(
-                suspensionImpulse.x,
-                suspensionImpulse.y,
-                suspensionImpulse.z
-        );
+        Vector3dc contactNormal = contact.normal();
+        pendingImpulse.set(contactNormal).mul(springImpulse);
 
         contactFriction = contact.hitBlock() == null
                 ? 1.0D
@@ -314,6 +356,9 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
                     * 0.875D
                     * suspensionDriveMultiplier
                     * timeStep;
+            if (kineticSpeed != 0.0F) {
+                wakeVehicle(subLevel);
+            }
         }
 
         pendingImpulse.fma(
@@ -339,7 +384,76 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
                 pendingForcePosition,
                 pendingImpulse
         );
+        submitBumpStop(
+                subLevel,
+                timeStep,
+                contact,
+                contactRadius,
+                localVelocity,
+                lateralAxis,
+                warmingUp
+        );
         PENDING_FORCE_APPLICATIONS.add(this);
+    }
+
+    private void wakeVehicle(ServerSubLevel subLevel) {
+        SubLevelPhysicsSystem physicsSystem = SubLevelPhysicsSystem.get(level);
+        if (physicsSystem != null) {
+            physicsSystem.getPipeline().wakeUp(subLevel);
+        }
+    }
+
+    private void submitBumpStop(
+            ServerSubLevel subLevel,
+            double timeStep,
+            TerrainContact contact,
+            double contactRadius,
+            Vector3dc localVelocity,
+            Vector3dc lateralAxis,
+            boolean warmingUp
+    ) {
+        double penetration = contactRadius + minExtension()
+                - contact.distance();
+        if (penetration <= 0.0D) {
+            return;
+        }
+
+        Vector3d normal = new Vector3d(contact.normal());
+        Vector3d localGravity = DimensionPhysicsData.getGravity(level);
+        subLevel.logicalPose().transformNormalInverse(localGravity);
+        double maxSpeed = warmingUp
+                ? MAX_BUMP_STOP_SPEED * 0.25D
+                : MAX_BUMP_STOP_SPEED;
+        double targetSpeed = Mth.clamp(
+                penetration * BUMP_STOP_CORRECTION / timeStep,
+                0.0D,
+                maxSpeed
+        ) + Math.max(-localGravity.dot(normal) * timeStep, 0.0D);
+
+        Vector3d position = new Vector3d(pendingForcePosition);
+        RigidContactSolver.submit(
+                level,
+                subLevel,
+                position,
+                normal,
+                localVelocity.dot(normal),
+                targetSpeed,
+                0.0D,
+                new Vector3d(lateralAxis),
+                0.0D,
+                0.0D,
+                (normalImpulse, lateralImpulse, postVelocity) -> {
+                    if (!Double.isFinite(normalImpulse)
+                            || normalImpulse <= 0.0D) {
+                        return;
+                    }
+                    accumulatedForces.applyImpulseAtPoint(
+                            subLevel,
+                            position,
+                            new Vector3d(normal).mul(normalImpulse)
+                    );
+                }
+        );
     }
 
     private void applyAccumulatedForces() {
@@ -434,16 +548,13 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
                 wheelRadius
         );
         double rawExtension = contact.distance() - wheelRadius;
-        double restingExtension = restExtension();
+        double restingExtension = droopExtension();
         wheelOffGround = rawExtension > restingExtension;
         contactFriction = contact.hitBlock() == null
                 ? 1.0D
                 : adjustedFriction(PhysicsBlockPropertyHelper.getFriction(
                         level.getBlockState(contact.hitBlock())
                 ));
-        if (wheelOffGround) {
-            return restExtension();
-        }
         return Mth.clamp(
                 rawExtension,
                 minExtension(),
@@ -473,9 +584,10 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
             float wheelRadius
     ) {
         Vec3 traceOrigin = getBlockPos().getCenter();
+        Vec3 rayStart = traceOrigin.add(0.0D, TRACE_LIFT, 0.0D);
         ClipContext context = new ClipContext(
-                traceOrigin,
-                traceOrigin.subtract(0.0D, MAX_GROUND_SCAN, 0.0D),
+                rayStart,
+                rayStart.subtract(0.0D, MAX_GROUND_SCAN + TRACE_LIFT, 0.0D),
                 ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE,
                 CollisionContext.empty()
@@ -498,27 +610,31 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
                         hit.getLocation()
                 );
         Vec3 localHit = vehiclePose.transformPositionInverse(worldHit);
+        if (localHit.y > rayStart.y + 1.0E-3D) {
+            return noTerrainContact();
+        }
+        boolean startedInside = rayStart.distanceTo(localHit) < 0.05D;
         double rayDistance = traceOrigin.y - localHit.y;
-        if (localHit.y > traceOrigin.y
-                || traceOrigin.distanceTo(localHit) < 0.05D
-                || rayDistance <= 1.0E-5D) {
-            return noTerrainContact();
-        }
 
-        Direction hitDirection = hit.getDirection();
-        Vector3d normal = new Vector3d(
-                hitDirection.getStepX(),
-                hitDirection.getStepY(),
-                hitDirection.getStepZ()
-        );
-        if (hitSubLevel != null) {
-            hitSubLevel.logicalPose().transformNormal(normal);
+        Vector3d normal;
+        if (startedInside) {
+            normal = new Vector3d(0.0D, 1.0D, 0.0D);
+        } else {
+            Direction hitDirection = hit.getDirection();
+            normal = new Vector3d(
+                    hitDirection.getStepX(),
+                    hitDirection.getStepY(),
+                    hitDirection.getStepZ()
+            );
+            if (hitSubLevel != null) {
+                hitSubLevel.logicalPose().transformNormal(normal);
+            }
+            vehiclePose.transformNormalInverse(normal);
+            if (normal.lengthSquared() < 1.0E-8D) {
+                return noTerrainContact();
+            }
+            normal.normalize();
         }
-        vehiclePose.transformNormalInverse(normal);
-        if (normal.lengthSquared() < 1.0E-8D) {
-            return noTerrainContact();
-        }
-        normal.normalize();
 
         double suspensionProjection = normal.y;
         if (suspensionProjection < 0.5D) {
@@ -536,7 +652,7 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
 
         return new TerrainContact(
                 distance,
-                hitDirection,
+                normal,
                 hitSubLevel,
                 hit.getBlockPos()
         );
@@ -545,7 +661,7 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
     private static TerrainContact noTerrainContact() {
         return new TerrainContact(
                 MAX_GROUND_SCAN,
-                Direction.UP,
+                new Vector3d(0.0D, 1.0D, 0.0D),
                 null,
                 null
         );
@@ -589,7 +705,7 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
         double suspensionDrop = Mth.clamp(
                 currentExtension - TRACE_ORIGIN_TO_PIVOT,
                 armLength * Math.sin(MIN_ARM_ANGLE),
-                armLength * Math.sin(MAX_ARM_ANGLE)
+                armLength * Math.sin(MAX_DROOP_ANGLE)
         );
         return Math.asin(Mth.clamp(
                 suspensionDrop / armLength,
@@ -602,6 +718,11 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
         return TRACE_ORIGIN_TO_PIVOT + armLength() * Math.sin(
                 Math.toRadians(suspensionRestAngleDegrees)
         );
+    }
+
+    private double droopExtension() {
+        return restExtension()
+                + MAX_DROOP * suspensionBumpClearanceMultiplier;
     }
 
     private double defaultRestExtension() {
@@ -856,6 +977,9 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
     }
 
     public void onAttachmentChanged(int slot) {
+        if (assemblyMoving) {
+            return;
+        }
         if (slot == ATTACHMENT_SLOT
                 && trackSprocket != null
                 && !TorsionMountAttachments.hasSuspensionWheel(
@@ -873,6 +997,16 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
                 instanceof LongTorsionMountBlock) {
             LongTorsionMountBlock.synchronizeBigWheelGroup(this);
         }
+    }
+
+    @Override
+    public void mechanicalDrive$prepareAssemblyMove() {
+        assemblyMoving = true;
+    }
+
+    @Override
+    public boolean mechanicalDrive$isAssemblyMoving() {
+        return assemblyMoving;
     }
 
     public boolean isBigWheelOrderFlipped() {
@@ -1081,9 +1215,25 @@ public class TorsionMountBlockEntity extends SmartBlockEntity
         return new AABB(getBlockPos()).inflate(2.0D);
     }
 
+    private static final class WheelCount {
+        private int current;
+        private int previous;
+
+        private int supporting() {
+            return Math.max(previous, current);
+        }
+
+        private void finishTick() {
+            if (current > 0) {
+                previous = current;
+                current = 0;
+            }
+        }
+    }
+
     private record TerrainContact(
             double distance,
-            Direction normal,
+            Vector3dc normal,
             SubLevel hitSubLevel,
             BlockPos hitBlock
     ) {
